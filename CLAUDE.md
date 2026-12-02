@@ -29,6 +29,9 @@ go run ./cmd/funda watch list --config examples/monitor.yaml
 - Schema changes are additive: add columns via the migration lists in
   `internal/store/sqlite.go`. Never drop or rename columns or tables.
 - `internal/model` must not import other internal packages.
+- Sources are looked up in `internal/sources`; never switch on source names
+  in commands or the monitor. Source packages must not import
+  `internal/sources` (it imports them).
 - `internal/webdemo` must stay offline: no `os`, network, `store`, `client`
   or `app` imports.
 - Monitor config field names come from `json` tags; YAML reuses them. Add

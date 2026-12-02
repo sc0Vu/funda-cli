@@ -521,9 +521,10 @@ Commands:
   funda game guess  --mode buy|rent [--city utrecht] [--postcode 3511] [--rounds 5] [--seed 42]
   funda game hunter --mode buy|rent [--city utrecht] [--postcode 3511] [--budget 375000] [--income 4500] [--income-multiplier 3]
   funda sync    --source funda --category rent|buy|newbuild|all [--sitemap URL]
-  funda sync    --source mvgm --city utrecht
+  funda sync    --source mvgm|housinganywhere --city utrecht
+  funda sync    --source kamernet|vesteda          (nationwide; see SOURCES.md)
   funda enrich  --source funda --city utrecht --category rent --limit 25
-  funda enrich  --source mvgm --city utrecht --limit 25
+  funda enrich  --source NAME --city utrecht --limit 25
   funda search  --source all|NAME  [--city utrecht] [--postcode 3511,3512AB] [--category rent] [--unfetched|--fetched] [--max-price 2000] [--min-area 50] [--json]
   funda view    [--source NAME] [--map] [--json] <listing-id>
   funda version                        print the version

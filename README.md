@@ -171,9 +171,23 @@ This makes the user-facing search fast and keeps remote requests explicit and ca
 - Add a Bubble Tea TUI.
 - Add provider abstraction for other Dutch housing sources.
 
-## MVGM integration
+## Sources
 
-MVGM / ikwilhuren.nu support has been added. See [MVGM.md](MVGM.md).
+Besides Funda, funda-cli reads MVGM (ikwilhuren.nu), Kamernet,
+HousingAnywhere and Vesteda. All are rentals except Funda. See
+[SOURCES.md](SOURCES.md) for discovery, field coverage and limits (for
+example, Vesteda has no postcodes, so postcode watches never match it).
+
+```bash
+funda sync --source kamernet
+funda sync --source vesteda
+funda sync --source housinganywhere --city utrecht
+funda enrich --source vesteda --city utrecht --limit 25
+```
+
+### MVGM
+
+See [MVGM.md](MVGM.md).
 
 ```bash
 funda sync --source mvgm --city utrecht

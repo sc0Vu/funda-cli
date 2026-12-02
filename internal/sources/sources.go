@@ -13,9 +13,12 @@ import (
 	"time"
 
 	"github.com/sc0vu/funda-cli/internal/enrich"
+	"github.com/sc0vu/funda-cli/internal/housinganywhere"
+	"github.com/sc0vu/funda-cli/internal/kamernet"
 	"github.com/sc0vu/funda-cli/internal/model"
 	"github.com/sc0vu/funda-cli/internal/mvgm"
 	"github.com/sc0vu/funda-cli/internal/sitemap"
+	"github.com/sc0vu/funda-cli/internal/vesteda"
 )
 
 // FundaSitemapIndex is the default Funda sitemap index.
@@ -45,6 +48,9 @@ func register(s Source) { registry[s.Key()] = s }
 func init() {
 	register(Funda{})
 	register(MVGM{})
+	register(kamernet.Source{})
+	register(housinganywhere.Source{})
+	register(vesteda.Source{})
 }
 
 // Get returns the source for key (case-insensitive).

@@ -158,3 +158,34 @@ func TestDefaultPath(t *testing.T) {
 		t.Fatalf("env: %q", got)
 	}
 }
+
+func TestLoadNewSources(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "monitor.yaml")
+	data := `providers:
+  tg: {type: telegram}
+watches:
+  - {name: kn, source: kamernet, city: amsterdam, category: rent, notify: [tg]}
+  - {name: ha, source: housinganywhere, city: utrecht, category: rent, notify: [tg]}
+  - {name: vd, source: vesteda, city: utrecht, category: rent, notify: [tg]}
+`
+	if err := os.WriteFile(p, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(p); err != nil {
+		t.Fatal(err)
+	}
+	bad := strings.Replace(data, "source: vesteda, city: utrecht, category: rent", "source: vesteda, city: utrecht, category: buy", 1)
+	if err := os.WriteFile(p, []byte(bad), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "vesteda supports rent only") {
+		t.Fatalf("expected category error, got %v", err)
+	}
+	unknown := strings.Replace(data, "source: kamernet", "source: pararius", 1)
+	if err := os.WriteFile(p, []byte(unknown), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "unknown source") {
+		t.Fatalf("expected unknown source error, got %v", err)
+	}
+}

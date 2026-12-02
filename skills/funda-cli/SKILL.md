@@ -30,9 +30,11 @@ sessions.
 
 1. `funda sync --category rent|buy|newbuild` - discover all Funda listings of
    that category nationwide (references only: id, URL, city).
-   `funda sync --source mvgm --city utrecht` - MVGM rentals for one city.
-2. `funda enrich --city CITY --category rent --limit 25` (add
-   `--source mvgm` for MVGM) - fetch details (price, area, bedrooms, energy
+   Other rental sources (rent only): `--source kamernet` and
+   `--source vesteda` (nationwide, city ignored), `--source mvgm --city X`
+   and `--source housinganywhere --city X` (one city per sync).
+2. `funda enrich --source SOURCE --city CITY --category rent --limit 25` -
+   fetch details (price, area, bedrooms, energy
    label, postcode, coordinates) for listings that have none.
 3. `funda search ... --json` - query locally.
 
@@ -48,7 +50,7 @@ funda search --postcode 1181-1189,1111-1113,1115 --category rent --json
 funda view --json <listing-id>          # one listing, plus MVGM rental conditions
 ```
 
-Flags: `--source all|funda|mvgm`, `--city`, `--postcode`, `--category
+Flags: `--source all|funda|mvgm|kamernet|housinganywhere|vesteda`, `--city`, `--postcode`, `--category
 rent|buy|newbuild|all`, `--max-price`, `--min-area`, `--fetched`,
 `--unfetched`, `--limit` (default 50), `--income`/`--savings` (MVGM income
 eligibility estimate), `--url`, `--json`.
@@ -77,7 +79,7 @@ providers:
   tg: {type: telegram, token_env: TELEGRAM_BOT_TOKEN, chat_id_env: TELEGRAM_CHAT_ID}
 watches:
   - name: amstelveen-rent
-    source: funda                 # or mvgm (rent only)
+    source: funda                 # or mvgm, kamernet, housinganywhere, vesteda (rent only)
     cities: [amstelveen, diemen]  # at least one city
     category: rent
     postcodes: ["1181-1189", "1111-1113"]
@@ -96,6 +98,10 @@ funda watch list --config monitor.yaml                 # validate and show
 funda check --config monitor.yaml --no-notify          # one cycle, no alerts
 funda check --config monitor.yaml                      # one cycle with alerts
 ```
+
+Vesteda listings have no postcode, so `--postcode` and watch `postcodes`
+never match them; filter Vesteda by city. HousingAnywhere covers only the
+first 23 results per city.
 
 ## Rules for agents
 

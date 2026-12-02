@@ -28,6 +28,14 @@ watches:
       - "1381-1384"
     notify: [telegram_personal]
 
+  # Vesteda pages have no postcode: filter by city only.
+  - name: utrecht-rent-vesteda
+    source: vesteda
+    category: rent
+    city: utrecht
+    max_price: 1900
+    notify: [telegram_personal]
+
   - name: utrecht-rent
     source: funda
     city: utrecht

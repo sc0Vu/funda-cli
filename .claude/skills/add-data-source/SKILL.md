@@ -38,12 +38,21 @@ as agent phone numbers removed.
 Pick a short lowercase source key, e.g. `pararius`. It is stored in every
 row, used in `--source`, watch configs and IDs, and must never change.
 
+Export `type Source struct{}` implementing `sources.Source` (see
+`internal/sources/sources.go`) without importing `internal/sources` (that
+package imports yours). `internal/kamernet`, `internal/vesteda` and
+`internal/housinganywhere` are complete examples:
+
 ```go
-// Sync discovers listing references (no detail requests).
-func Sync(ctx context.Context, profile string, timeout time.Duration, city, category string) ([]model.ListingRef, error)
-// Fetch loads one listing's details.
-func Fetch(ctx context.Context, profile string, timeout time.Duration, ref model.ListingRef) (model.Listing, error)
+func (Source) Key() string          // "pararius"
+func (Source) Categories() []string // e.g. []string{"rent"}
+func (Source) CityScoped() bool     // true: discovery per city; false: nationwide
+func (Source) Sync(ctx context.Context, profile string, timeout time.Duration, city, category string) ([]model.ListingRef, error)
+func (Source) Fetch(ctx context.Context, profile string, timeout time.Duration, ref model.ListingRef) (model.Listing, *model.RentalDetails, error)
 ```
+
+Keep parsing in functions over `[]byte` so tests need no network; `Sync`
+and `Fetch` are thin wrappers that do the HTTP.
 
 Contract (the store, lifecycle and monitor rely on it):
 
@@ -74,26 +83,13 @@ Contract (the store, lifecycle and monitor rely on it):
 
 ## 2. Wire it in
 
-There is one switch per stage. Add a `case "<key>":` to each:
+Add `register(<pkg>.Source{})` to `init` in `internal/sources/sources.go`.
+That is all: sync, enrich, fetch, the monitor, config validation and flag
+help read the registry. Extend `TestRegistry`/`TestLoadNewSources` if the
+source has unusual categories.
 
-| Stage | Where |
-|---|---|
-| Discovery | `syncSource` in `internal/app/app.go` |
-| Enrich batch | `runEnrich` in `internal/app/app.go` (also the source filter at its top) |
-| Single fetch | `runFetch` in `internal/app/app.go` |
-| Monitor refresh | refresh loop in `checkCycle`, `internal/app/monitor.go` |
-| Monitor discovery key | `checkCycle`: per-city key for city-scoped sources, per-category for nationwide ones |
-| Config validation | `monitor.Load` in `internal/monitor/config.go`: allowed sources and categories per source |
-| Flag help | every `"funda, mvgm, or all"` / `"funda or mvgm"` string in `internal/app/*.go` |
-
-If this is the third source, first extract one
-`fetchDetails(ctx, ref) (model.Listing, *model.RentalDetails, error)` helper
-used by `runEnrich`, `runFetch` and `checkCycle`, in its own
-behavior-preserving commit, then add the new case once.
-
-Check `l.Source == "mvgm"` branches (`internal/alert`, `runView`,
-`mvgmEligibility`) and decide per branch whether the new source needs the
-same treatment.
+Rental details are shown and used (view, alerts, `--income` eligibility)
+for any source whose `Fetch` returns non-nil `*model.RentalDetails`.
 
 ## 3. Be gentle
 
@@ -118,7 +114,7 @@ In `internal/<source>/<source>_test.go`, with fixtures inline or under
 
 ## 5. Docs and surfaces
 
-- `<SOURCE>.md` topic doc modelled on `MVGM.md` (commands, fields, limits).
+- `SOURCES.md`: a row in the sources table, field coverage and limits.
 - `README.md` (sources list, sync/enrich examples), `ARCHITECTURE.md`
   (data flow diagram and package table), `CLAUDE.md` if a rule changes.
 - `skills/funda-cli/SKILL.md`: sources, `--source` values, categories.

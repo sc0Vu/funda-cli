@@ -4,6 +4,7 @@ package alert
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -59,6 +60,14 @@ func Format(watchName, eventType, eventKey string, l model.Listing, d *model.Ren
 		if _, err := fmt.Sscanf(eventKey, "%f-to-%f", &before, &after); err == nil && before > after {
 			fmt.Fprintf(&b, "📉 Was %s, now %s\n", formatEuro(before), formatEuro(after))
 		}
+	}
+	if d != nil && d.RequiredIncome > 0 {
+		monthly := d.RequiredIncome / 12
+		line := fmt.Sprintf("💶 Required income: %s/month gross (%s/yr", formatEuro(monthly), formatEuro(d.RequiredIncome))
+		if l.Price > 0 && isRent(l.TransactionType) {
+			line += fmt.Sprintf(", %s× rent", strconv.FormatFloat(math.Round(monthly/l.Price*10)/10, 'f', -1, 64))
+		}
+		b.WriteString(line + ")\n")
 	}
 	if d != nil {
 		if d.HasDrawing {

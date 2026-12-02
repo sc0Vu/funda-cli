@@ -1,10 +1,13 @@
 name: Release
 
-# Cut a release by pushing a version tag:
-#   git tag -a v1.2.3 -m v1.2.3 && git push origin v1.2.3
-# Tests must pass; then the GitHub release is created (if it does not exist
-# yet) with generated notes, and compressed binaries plus checksums are
-# attached. Publishing a release in the GitHub UI works too.
+# Three ways to cut a release; each runs tests, creates the GitHub release
+# with generated notes if it does not exist, and attaches compressed
+# binaries plus checksums:
+#   1. Push a tag:   git tag -a v1.2.3 -m v1.2.3 && git push origin v1.2.3
+#   2. From CI:      Actions > Release > Run workflow, enter v1.2.3. A new tag
+#                    is created at the head of the branch you run it on; an
+#                    existing tag is rebuilt as is (assets are replaced).
+#   3. GitHub UI:    publish a release.
 on:
   push:
     tags: ['v*']
@@ -13,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to (re)build assets for
+        description: Version to release, e.g. v1.2.3 (new tags are created at the selected branch head)
         required: true
 
 permissions:
@@ -24,13 +27,48 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  resolve:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.r.outputs.tag }}
+      ref: ${{ steps.r.outputs.ref }}
+    steps:
+      - id: r
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          case "$EVENT" in
+            release) tag="$RELEASE_TAG" ;;
+            workflow_dispatch) tag="$INPUT_TAG" ;;
+            *) tag="$GITHUB_REF_NAME" ;;
+          esac
+          if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'; then
+            echo "::error::'$tag' is not a version tag like v1.2.3"
+            exit 1
+          fi
+          # Build the tag if it exists; otherwise (manual run) the commit the
+          # workflow was started on, which becomes the new tag.
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+            ref="refs/tags/$tag"
+          else
+            ref="$GITHUB_SHA"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "Releasing $tag from $ref"
+
   test:
     name: Test
+    needs: resolve
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+          ref: ${{ needs.resolve.outputs.ref }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -40,16 +78,17 @@ jobs:
 
   assets:
     name: Build and upload binaries
-    needs: test
+    needs: [resolve, test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
-      TAG: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+      TAG: ${{ needs.resolve.outputs.tag }}
+      REF: ${{ needs.resolve.outputs.ref }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ env.REF }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -61,7 +100,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag
+            # --target only applies when the tag does not exist yet.
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" \
+              --generate-notes --target "$(git rev-parse HEAD)"
           fi
       - name: Upload to release
         env:

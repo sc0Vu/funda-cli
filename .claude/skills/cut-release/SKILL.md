@@ -22,6 +22,8 @@ user before step 4. No `gh` login is needed to publish.
 3. Optional local dry run: `make release VERSION=vX.Y.Z` then inspect `dist/`.
 4. Publish by tagging the pushed `main` commit:
    `git tag -a vX.Y.Z -m vX.Y.Z origin/main && git push origin vX.Y.Z`
+   Or, without local git, have the user run Actions > Release > Run workflow
+   on `main` with the version; CI creates the tag at the branch head.
 5. Watch it: `gh run list --workflow release.yml --limit 1`, then
    `gh run watch <id>`.
 6. Verify assets: `gh release view vX.Y.Z --json assets -q '.assets[].name'`

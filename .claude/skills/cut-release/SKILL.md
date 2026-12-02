@@ -6,21 +6,22 @@ disable-model-invocation: true
 
 # Cut a release
 
-Publishing a GitHub release triggers `.github/workflows/release.yml`: it runs
-vet and race tests on the tag, then `scripts/package-release.sh` builds
+Pushing a `v*` tag (or publishing a release in the GitHub UI) triggers
+`.github/workflows/release.yml`: it runs vet and race tests on the tag,
+creates the GitHub release with generated notes if it does not exist, then `scripts/package-release.sh` builds
 `funda_<os>_<arch>.tar.gz` (`.zip` for Windows; no version in the name) for linux, darwin and
 windows on amd64 and arm64, plus `checksums.txt`, and uploads them to the
 release. Binaries report the tag via `funda version`.
 
 Publishing is outward-facing. Confirm the version and target commit with the
-user before step 4.
+user before step 4. No `gh` login is needed to publish.
 
 1. Make sure `main` is clean and pushed, and CI is green:
    `git status`, `git fetch && git status -sb`, `gh run list --branch main --limit 3`.
-2. Pick the version (semver, `v` prefix). Last one: `gh release list --limit 5`.
+2. Pick the version (semver, `v` prefix). Last one: `git ls-remote --tags origin`.
 3. Optional local dry run: `make release VERSION=vX.Y.Z` then inspect `dist/`.
-4. Publish:
-   `gh release create vX.Y.Z --target main --title vX.Y.Z --generate-notes`
+4. Publish by tagging the pushed `main` commit:
+   `git tag -a vX.Y.Z -m vX.Y.Z origin/main && git push origin vX.Y.Z`
 5. Watch it: `gh run list --workflow release.yml --limit 1`, then
    `gh run watch <id>`.
 6. Verify assets: `gh release view vX.Y.Z --json assets -q '.assets[].name'`

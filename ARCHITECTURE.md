@@ -104,8 +104,8 @@ stored in the file.
 - `make build`, `make test`, `make lint`, `make wasm`.
 - CI (`.github/workflows/ci.yml`): gofmt check, vet, race tests, wasm build,
   Linux cross-builds, Docker image build.
-- Release (`.github/workflows/release.yml`): on a published GitHub release,
-  run tests, then `scripts/package-release.sh` builds stripped binaries for
+- Release (`.github/workflows/release.yml`): on a pushed `v*` tag (or a
+  release published in the UI), run tests, create the release if missing, then `scripts/package-release.sh` builds stripped binaries for
   linux/darwin/windows × amd64/arm64, packs `funda_<os>_<arch>.tar.gz`
   (`.zip` on Windows; no version in the name, so `releases/latest/download`
   links stay stable),

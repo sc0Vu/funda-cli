@@ -124,7 +124,8 @@ otherwise paste the file into the agent's instructions. `search --json` and
 
 See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the package layout, data flow and
 database schema. CI runs gofmt, vet and race tests on every push to `main` and
-every pull request. Publishing a GitHub release builds and attaches compressed
+every pull request. Pushing a version tag (`git tag -a v1.2.3 -m v1.2.3 &&
+git push origin v1.2.3`) creates the GitHub release and attaches compressed
 binaries for Linux, macOS and Windows (amd64 and arm64) plus `checksums.txt`.
 Archive names carry no version, so `releases/latest/download/<name>` links
 always fetch the newest release.

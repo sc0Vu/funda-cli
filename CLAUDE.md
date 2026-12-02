@@ -47,8 +47,8 @@ go run ./cmd/funda watch list --config examples/monitor.yaml
 
 ## Skills
 
-- `.claude/skills/`: skills for developing this repo: `add-listing-field`,
-  `monitor-config`, `cut-release`.
+- `.claude/skills/`: skills for developing this repo: `add-data-source`,
+  `add-listing-field`, `monitor-config`, `cut-release`.
 - `skills/funda-cli/SKILL.md`: user-facing skill that teaches any agent to
   use the `funda` command. Ships in release archives. Keep it in sync when
   flags, JSON fields or config fields change.

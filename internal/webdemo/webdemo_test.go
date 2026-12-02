@@ -126,7 +126,7 @@ func TestPlainAndConcurrent(t *testing.T) {
 func TestNotify(t *testing.T) {
 	got := Exec("notify 1002")
 	want := "Alert preview (sent via Telegram, email or webhook):\n\n" +
-		"🏠 New match · For rent (demo-rent)\nLange Nieuwstraat 5\n3512 PH Utrecht\n€1,650/month · 62 m² · 2 bedrooms · energy label C\nhttps://example.com/listing/1002"
+		"🏠 New match · For rent (demo-rent)\nLange Nieuwstraat 5\n3512 PH Utrecht\n€1,650/month · 62 m² · 2 bedrooms · energy label C\n💶 Required income: €5,775/month gross (€69,300/yr, 3.5× rent)\nhttps://example.com/listing/1002"
 	if got != want {
 		t.Fatalf("got %q\nwant %q", got, want)
 	}

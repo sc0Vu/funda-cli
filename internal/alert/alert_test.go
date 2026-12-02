@@ -37,6 +37,7 @@ func TestFormatListingMessage(t *testing.T) {
 		{"sale, missing facts", "reopened", "1", sale, nil, "🏠 Back on the market · For sale (w)\nA 1\nDen-Haag\n€1,250,000 · energy label C\nhttp://x/l"},
 		{"income requirement", "new_match", "0", mv, &model.RentalDetails{RequiredIncome: 63000}, base + "💶 Required income: €5,250/month gross (€63,000/yr, 3.5× rent)\n📐 Drawing: no\nhttp://x/l"},
 		{"income on sale omits ratio", "new_match", "0", sale, &model.RentalDetails{RequiredIncome: 60000, HasDrawing: true}, "🏠 New match · For sale (w)\nA 1\nDen-Haag\n€1,250,000 · energy label C\n💶 Required income: €5,000/month gross (€60,000/yr)\n📐 Drawing: yes\nhttp://x/l"},
+		{"no drawing line for other sources", "new_match", "0", fd, &model.RentalDetails{}, base + "http://x/l"},
 		{"price drop", "price_drop", "1600.00-to-1500.00", fd, nil, "🏠 Price drop · For rent (w)\nA 1\nUtrecht\n€1,500/month · 60 m² · 2 bedrooms\n📉 Was €1,600, now €1,500\nhttp://x/l"},
 	}
 	for _, tt := range tests {

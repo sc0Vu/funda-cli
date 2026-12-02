@@ -31,6 +31,7 @@ funda search  --source all --city utrecht --fetched
 | Coordinates | postcode centre point | yes | yes |
 | Energy label | when shown | when present | yes |
 | Status | available / unavailable | available / removed / hidden | available, under_offer, rented, rented_subject_to_conditions |
+| Income requirement | no | no | yes (one-earner gross monthly income) |
 | Rental details | deposit, available from, utilities in conditions | deposit, monthly service costs, available from, stay rules | service costs, available from, required income |
 
 ## Limits

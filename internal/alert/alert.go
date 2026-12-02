@@ -75,7 +75,9 @@ func Format(watchName, eventType, eventKey string, l model.Listing, d *model.Ren
 			if len(d.DrawingURLs) > 0 {
 				b.WriteString("📐 " + d.DrawingURLs[0] + "\n")
 			}
-		} else {
+		} else if l.Source == "mvgm" {
+			// Only MVGM pages are checked for floor plans; other sources
+			// would always look like "no".
 			b.WriteString("📐 Drawing: no\n")
 		}
 	}

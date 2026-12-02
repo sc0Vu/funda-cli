@@ -23,6 +23,12 @@ const (
 
 var properties, listings = loadProperties()
 
+// details holds fictional rental conditions for listings whose landlord
+// states an income requirement (3.5x the monthly rent).
+var details = map[string]*model.RentalDetails{
+	"1002": {Source: "demo", ListingID: "1002", IncomeMultiplier: 3.5, IncomeBasis: "monthly", RequiredIncome: 1650 * 3.5 * 12},
+}
+
 // postcodes maps listing ID to its normalized postcode.
 var postcodes = func() map[string]string {
 	m := map[string]string{}
@@ -229,5 +235,5 @@ func notify(args []string) string {
 	if l.TransactionType == "sale" {
 		watch = "demo-buy"
 	}
-	return "Alert preview (sent via Telegram, email or webhook):\n\n" + alert.Format(watch, event, key, l, nil)
+	return "Alert preview (sent via Telegram, email or webhook):\n\n" + alert.Format(watch, event, key, l, details[l.ID])
 }

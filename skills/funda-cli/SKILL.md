@@ -89,6 +89,9 @@ watches:
     notify: [tg]
 ```
 
+Alerts list address, postcode, price, size, bedrooms, energy label and,
+for MVGM and Vesteda, the required gross income.
+
 Providers: `telegram`, `webhook` (`url_env`, HTTPS only), `smtp` (`host`,
 `port` 465 or 587, `username_env`, `password_env`, `from`, `to`). Secrets are
 environment variables; never write them into the file.

@@ -106,5 +106,8 @@ funda check --config monitor.yaml                      # one cycle with alerts
   first. `funda watch` runs forever; start it only in the background or as a
   service when the user asks.
 - `funda game ...` is interactive; do not run it.
-- Errors go to stderr as `error: ...` with exit code 1.
+- Errors go to stderr as `error: ...` with exit code 1. Logs also go to
+  stderr; add `--log-level debug` before the command (e.g. `funda --log-level
+  debug enrich ...`) to see HTTP status codes when diagnosing failures, and
+  `--log-level warn` to quiet routine output.
 - Report prices with their period (per month for rent) and link `url`.

@@ -13,136 +13,21 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sc0vu/funda-cli/internal/alert"
 	"github.com/sc0vu/funda-cli/internal/enrich"
+	"github.com/sc0vu/funda-cli/internal/logging"
 	"github.com/sc0vu/funda-cli/internal/model"
 	"github.com/sc0vu/funda-cli/internal/monitor"
 	"github.com/sc0vu/funda-cli/internal/mvgm"
 	"github.com/sc0vu/funda-cli/internal/store"
 )
 
-// formatListingMessage renders one alert. Example:
-//
-//	🏠 New match · For rent (areas-rent)
-//	Oudegracht 12
-//	3511 AB Utrecht
-//	€1,650/month · 62 m² · 2 bedrooms
-//	https://...
-func formatListingMessage(watchName, eventType, eventKey string, l model.Listing, d *model.RentalDetails) string {
-	var b strings.Builder
-	head := "🏠 " + eventLabel(eventType)
-	if offer := offerLabel(l.TransactionType); offer != "" {
-		head += " · " + offer
-	}
-	fmt.Fprintf(&b, "%s (%s)\n", head, watchName)
-	if l.Address != "" {
-		b.WriteString(l.Address + "\n")
-	}
-	location := titleCity(l.City)
-	if l.PostalCode != "" {
-		location = strings.TrimSpace(model.FormatPostcode(l.PostalCode) + " " + location)
-	}
-	if location != "" {
-		b.WriteString(location + "\n")
-	}
-	var facts []string
-	if l.Price > 0 {
-		price := formatEuro(l.Price)
-		if isRent(l.TransactionType) {
-			price += "/month"
-		}
-		facts = append(facts, price)
-	}
-	if l.LivingArea > 0 {
-		facts = append(facts, fmt.Sprintf("%.0f m²", l.LivingArea))
-	}
-	if l.Bedrooms > 0 {
-		facts = append(facts, fmt.Sprintf("%d bedrooms", l.Bedrooms))
-	}
-	if len(facts) > 0 {
-		b.WriteString(strings.Join(facts, " · ") + "\n")
-	}
-	if eventType == "price_drop" {
-		var before, after float64
-		if _, err := fmt.Sscanf(eventKey, "%f-to-%f", &before, &after); err == nil && before > after {
-			fmt.Fprintf(&b, "📉 Was %s, now %s\n", formatEuro(before), formatEuro(after))
-		}
-	}
-	if d != nil && l.Source == "mvgm" {
-		if d.HasDrawing {
-			b.WriteString("📐 Drawing: yes\n")
-			if len(d.DrawingURLs) > 0 {
-				b.WriteString("📐 " + d.DrawingURLs[0] + "\n")
-			}
-		} else {
-			b.WriteString("📐 Drawing: no\n")
-		}
-	}
-	b.WriteString(l.URL)
-	return b.String()
-}
-
-func eventLabel(eventType string) string {
-	switch eventType {
-	case "new_match":
-		return "New match"
-	case "reopened":
-		return "Back on the market"
-	case "price_drop":
-		return "Price drop"
-	}
-	return eventType
-}
-
-func isRent(transactionType string) bool {
-	t := strings.ToLower(transactionType)
-	return t == "rent" || t == "rental" || t == "huur"
-}
-
-func offerLabel(transactionType string) string {
-	switch strings.ToLower(transactionType) {
-	case "rent", "rental", "huur":
-		return "For rent"
-	case "buy", "sale", "koop":
-		return "For sale"
-	case "newbuild", "nieuwbouw":
-		return "New build"
-	}
-	return ""
-}
-
-// titleCity capitalizes URL-style city names: "den-haag" stays hyphenated
-// but becomes "Den-Haag", "amstelveen" becomes "Amstelveen".
-func titleCity(city string) string {
-	r := []rune(strings.TrimSpace(city))
-	upper := true
-	for i, c := range r {
-		if upper && c >= 'a' && c <= 'z' {
-			r[i] = c - 'a' + 'A'
-		}
-		upper = c == ' ' || c == '-'
-	}
-	return string(r)
-}
-
-// formatEuro renders whole euros with thousands separators, e.g. €1,650.
-func formatEuro(v float64) string {
-	digits := strconv.FormatInt(int64(v+0.5), 10)
-	var out []byte
-	for i := range digits {
-		if i > 0 && (len(digits)-i)%3 == 0 {
-			out = append(out, ',')
-		}
-		out = append(out, digits[i])
-	}
-	return "€" + string(out)
-}
-
 func runNotify(ctx context.Context, args []string) error {
 	if len(args) == 0 || args[0] != "test" {
 		return fmt.Errorf("usage: funda notify test --config monitor.json --provider NAME")
 	}
 	fs := flag.NewFlagSet("notify test", flag.ContinueOnError)
-	path := fs.String("config", "monitor.json", "monitor config path")
+	path := fs.String("config", monitor.DefaultPath(), "monitor config path (JSON or YAML; default $FUNDA_CONFIG or ./monitor.{json,yaml,yml})")
 	name := fs.String("provider", "", "provider name")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
@@ -159,7 +44,7 @@ func runNotify(ctx context.Context, args []string) error {
 }
 func runMonitor(ctx context.Context, s *store.Store, command string, args []string) error {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
-	path := fs.String("config", "monitor.json", "monitor config path")
+	path := fs.String("config", monitor.DefaultPath(), "monitor config path (JSON or YAML; default $FUNDA_CONFIG or ./monitor.{json,yaml,yml})")
 	noNotify := fs.Bool("no-notify", false, "fetch and enrich without sending alerts")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -180,24 +65,29 @@ func runMonitor(ctx context.Context, s *store.Store, command string, args []stri
 	if command == "check" {
 		return run()
 	}
+	log := logging.From(ctx)
 	interval, _ := time.ParseDuration(c.Interval)
+	log.Info("watch started", "config", *path, "interval", interval.String(), "watches", len(c.Watches))
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "check:", err)
+		log.Error("check failed", "err", err)
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
+			log.Info("watch stopped")
 			return nil
 		case <-ticker.C:
 			if err := run(); err != nil {
-				fmt.Fprintln(os.Stderr, "check:", err)
+				log.Error("check failed", "err", err)
 			}
 		}
 	}
 }
 func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify bool) error {
+	log := logging.From(ctx)
+	started := time.Now()
 	owner := strconv.FormatInt(time.Now().UnixNano(), 10) + "-" + strconv.Itoa(os.Getpid())
 	locked, lockErr := s.AcquireCheckLock(ctx, owner, 2*time.Hour)
 	if lockErr != nil {
@@ -207,6 +97,7 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 		return fmt.Errorf("another funda check is already running")
 	}
 	defer s.ReleaseCheckLock(context.Background(), owner)
+	log.Info("check started", "watches", len(c.Watches), "notify", !noNotify)
 	// Capture existing references before sync, so the initial scan can still
 	// alert on genuinely newly discovered references.
 	initializedAtStart := map[string]bool{}
@@ -217,6 +108,7 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 		}
 		initializedAtStart[w.Name] = initialized
 		if !initialized && !c.NotifyExisting {
+			log.Info("baselining existing listings for new watch", "watch", w.Name)
 			for _, city := range w.Cities {
 				if err := s.BaselineKnownRefs(ctx, w.Name, w.Source, city, w.Category); err != nil {
 					return err
@@ -242,15 +134,11 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 				continue
 			}
 			discovered[key] = true
-			var err error
-			if w.Source == "mvgm" {
-				err = runSync(ctx, s, []string{"--source", "mvgm", "--city", city})
-			} else {
-				err = runSync(ctx, s, []string{"--source", "funda", "--category", w.Category})
-			}
+			n, err := syncSource(ctx, s, w.Source, city, w.Category, defaultIndex, "chrome", 30*time.Second)
 			if err != nil {
 				return fmt.Errorf("sync %s: %w", key, err)
 			}
+			log.Debug("synced listing references", "source", w.Source, "city", city, "category", w.Category, "refs", n)
 		}
 	}
 	// Refresh new and stale listings before evaluating any watch.
@@ -263,9 +151,11 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 			if err != nil {
 				return err
 			}
+			log.Debug("refresh candidates", "watch", w.Name, "city", city, "count", len(refs))
 			candidates = append(candidates, refs...)
 		}
 	}
+	fetchedOK, fetchFailed := 0, 0
 	for _, r := range candidates {
 		var err error
 		key := r.Source + "|" + r.ID
@@ -337,9 +227,14 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 			if recordErr := s.RecordFetchFailure(ctx, r.Source, r.ID, code, retry); recordErr != nil {
 				return recordErr
 			}
-			fmt.Fprintf(os.Stderr, "enrich %s/%s: %v\n", r.Source, r.ID, err)
+			fetchFailed++
+			log.Warn("listing fetch failed", "source", r.Source, "id", r.ID, "http_status", code, "retry_in", retry.String(), "err", err)
+			continue
 		}
+		fetchedOK++
+		log.Debug("listing refreshed", "source", r.Source, "id", r.ID, "city", r.City)
 	}
+	log.Info("listings refreshed", "fetched", fetchedOK, "failed", fetchFailed)
 	for _, w := range c.Watches {
 		initialized := initializedAtStart[w.Name]
 		// Query all matching listings; use fetched_at to exclude stale records.
@@ -413,13 +308,15 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 							details = &d
 						}
 					}
-					message := formatListingMessage(w.Name, eventType, eventKey, l, details)
+					message := alert.Format(w.Name, eventType, eventKey, l, details)
 					sendErr := monitor.Send(ctx, c.Providers[name], message)
 					if err := s.CompleteJob(ctx, w.Name, l.Source, l.ID, name, generation, eventType, eventKey, sendErr); err != nil {
 						return err
 					}
 					if sendErr != nil {
-						fmt.Fprintf(os.Stderr, "notify %s/%s: %v\n", w.Name, name, sendErr)
+						log.Error("notification failed", "watch", w.Name, "provider", name, "event", eventType, "listing", l.Source+"/"+l.ID, "err", sendErr)
+					} else {
+						log.Info("notification sent", "watch", w.Name, "provider", name, "event", eventType, "listing", l.Source+"/"+l.ID)
 					}
 				}
 			}
@@ -429,14 +326,15 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 				return err
 			}
 		}
-		fmt.Printf("watch %s: %d fresh matches\n", w.Name, matches)
+		log.Info("watch checked", "watch", w.Name, "candidates", len(listings), "fresh_matches", matches)
 	}
+	log.Info("check finished", "duration", time.Since(started).Round(time.Millisecond).String())
 	return nil
 }
 
 func runWatchList(args []string) error {
 	fs := flag.NewFlagSet("watch list", flag.ContinueOnError)
-	path := fs.String("config", "monitor.json", "monitor config path")
+	path := fs.String("config", monitor.DefaultPath(), "monitor config path (JSON or YAML; default $FUNDA_CONFIG or ./monitor.{json,yaml,yml})")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

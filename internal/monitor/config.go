@@ -106,6 +106,22 @@ func (l *StringList) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// DefaultPath picks the config file used when --config is not given:
+// $FUNDA_CONFIG if set, otherwise the first existing of monitor.json,
+// monitor.yaml and monitor.yml in the current directory, otherwise
+// monitor.json (so the "file not found" error names the usual file).
+func DefaultPath() string {
+	if p := os.Getenv("FUNDA_CONFIG"); p != "" {
+		return p
+	}
+	for _, p := range []string{"monitor.json", "monitor.yaml", "monitor.yml"} {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return "monitor.json"
+}
+
 // Load reads a monitor config. Files ending in .yaml or .yml are parsed as
 // YAML; anything else as JSON. Both use the same field names.
 func Load(path string) (Config, error) {

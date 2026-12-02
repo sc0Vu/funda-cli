@@ -15,11 +15,10 @@
 
 A new `(source, id)` is stored as a **new listing**, not automatically merged with the previous one. Some portals republish the same address under a new ID, and matching by address alone is unsafe (apartments, reused addresses, different units). A future optional `property_identity` / `listing_episodes` model can compare normalized address + postcode + unit + source details, flag probable duplicates, and allow user-confirmed linking. Do not assume IDs remain stable.
 
-## Current limitations
+## Current behavior and limitations
 
-- The new lifecycle generation table is independent of older `notification_deliveries`; users upgrading should first run `funda check --no-notify` to inspect data and verify watch configuration, but note that `--no-notify` does **not** initialize a notification baseline in this release.
-- The first full monitoring cycle may still baseline new listings discovered during that cycle; the initial baseline/new-listing detection issue needs separate work.
+- The lifecycle generation table is independent of the older `notification_deliveries`. When upgrading, run `funda check --no-notify` first to inspect data and verify the watch configuration. That run initializes each new watch: listings known before it are baselined and never alert (unless `notify_existing` is true); listings first discovered during it can still alert on the next normal check.
+- References discovered during a watch's first cycle are not baselined, because the baseline is captured before discovery.
 - A notification for a reactivated property may still be skipped if its details were not refreshed successfully or its status cannot be parsed.
-- `check` is not cross-process locked; avoid running `watch` and cron concurrently on the same SQLite file.
-- Existing delivery retries have no backoff. New `notification_events` preserves the existing behavior.
-- Go 1.25 is required; tests were added but could not be executed in this environment.
+- `check` takes a database lock (2-hour lease), so a second `check` or `watch` cycle on the same SQLite file refuses to run instead of overlapping.
+- Failed notifications are retried with exponential backoff (2, 4, 8 ... up to 64 minutes) for at most 5 attempts per job; see `notification_jobs`.

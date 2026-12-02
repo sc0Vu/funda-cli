@@ -36,6 +36,9 @@ go run ./cmd/funda watch list --config examples/monitor.yaml
 - Postcodes are stored normalized (`3511AB`); parse user input with
   `model.ParsePostcodes` (prefixes and `LO-HI` ranges).
 - Credentials only via environment variables named in config.
+- Diagnostics go through `logging.From(ctx)` (debug/info/warn/error) to
+  stderr; never `fmt.Fprint(os.Stderr, ...)`. Stdout is for command output
+  only. Do not log secrets or full notification bodies.
 - Tests use `t.TempDir()` databases and no network.
 - Do not commit `*.db`, root `/monitor.json` or `/monitor.yaml` (personal
   configs), `.env` or `dist/`. `examples/` configs are tracked.

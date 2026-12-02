@@ -8,7 +8,7 @@ import (
 
 func TestHelpAbout(t *testing.T) {
 	h := Exec("HELP")
-	for _, c := range []string{"help", "about", "search", "show", "guess"} {
+	for _, c := range []string{"help", "about", "search", "show", "guess", "notify"} {
 		if !strings.Contains(h, c) {
 			t.Errorf("help missing %s", c)
 		}
@@ -121,4 +121,30 @@ func TestPlainAndConcurrent(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestNotify(t *testing.T) {
+	got := Exec("notify 1002")
+	want := "Alert preview (sent via Telegram, email or webhook):\n\n" +
+		"🏠 New match · For rent (demo-rent)\nLange Nieuwstraat 5\n3512 PH Utrecht\n€1,650/month · 62 m² · 2 bedrooms · energy label C\nhttps://example.com/listing/1002"
+	if got != want {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+	if got := Exec("notify 1001 price-drop"); !strings.Contains(got, "🏠 Price drop · For sale (demo-buy)") || !strings.Contains(got, "📉 Was €552,000, now €525,000") {
+		t.Errorf("price drop = %q", got)
+	}
+	if got := Exec("notify 1008 drop"); !strings.Contains(got, "📉 Was €1,350, now €1,250") {
+		t.Errorf("rent drop = %q", got)
+	}
+	if got := Exec("NOTIFY 1006 reopened"); !strings.Contains(got, "Back on the market · For rent") {
+		t.Errorf("reopened = %q", got)
+	}
+	for _, in := range []string{"notify", "notify 1001 soon", "notify 1 2 3"} {
+		if got := Exec(in); got != "usage: notify ID [new|reopened|price-drop]" {
+			t.Errorf("%s -> %q", in, got)
+		}
+	}
+	if got := Exec("notify 9999"); got != `error: listing "9999" not found` {
+		t.Errorf("not found = %q", got)
+	}
 }

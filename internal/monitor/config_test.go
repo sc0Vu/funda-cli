@@ -133,3 +133,28 @@ func TestLoadYAMLSyntaxError(t *testing.T) {
 		t.Fatal("expected YAML parse error")
 	}
 }
+
+func TestDefaultPath(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("FUNDA_CONFIG", "")
+	if got := DefaultPath(); got != "monitor.json" {
+		t.Fatalf("empty dir: %q", got)
+	}
+	if err := os.WriteFile("monitor.yml", []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := DefaultPath(); got != "monitor.yml" {
+		t.Fatalf("yml: %q", got)
+	}
+	if err := os.WriteFile("monitor.json", []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := DefaultPath(); got != "monitor.json" {
+		t.Fatalf("json first: %q", got)
+	}
+	t.Setenv("FUNDA_CONFIG", "/etc/funda/alerts.yaml")
+	if got := DefaultPath(); got != "/etc/funda/alerts.yaml" {
+		t.Fatalf("env: %q", got)
+	}
+}

@@ -82,8 +82,25 @@
         <div class="demo-body"><div class="demo-scrollback" id="demo-scrollback" role="log" aria-live="polite" aria-label="Terminal output"></div>
         <form class="demo-inputline" id="demo-form" autocomplete="off"><label class="demo-prompt" for="demo-input">➜ funda</label><input id="demo-input" class="demo-input" type="text" aria-label="funda command" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="help"/></form></div>
       </div>
-      <div class="demo-chips" role="group" aria-label="Example commands"><button type="button" class="demo-chip" data-cmd="help">help</button><button type="button" class="demo-chip" data-cmd="search --city utrecht">search --city utrecht</button><button type="button" class="demo-chip" data-cmd="search --postcode 3511-3512,1053">search --postcode 3511-3512,1053</button><button type="button" class="demo-chip" data-cmd="show 1001">show 1001</button><button type="button" class="demo-chip" data-cmd="guess 1001 450000">guess 1001 450000</button></div>
+      <div class="demo-chips" role="group" aria-label="Example commands"><button type="button" class="demo-chip" data-cmd="help">help</button><button type="button" class="demo-chip" data-cmd="search --city utrecht">search --city utrecht</button><button type="button" class="demo-chip" data-cmd="search --postcode 3511-3512,1053">search --postcode 3511-3512,1053</button><button type="button" class="demo-chip" data-cmd="show 1001">show 1001</button><button type="button" class="demo-chip" data-cmd="guess 1001 450000">guess 1001 450000</button><button type="button" class="demo-chip" data-cmd="notify 1002">notify 1002</button><button type="button" class="demo-chip" data-cmd="notify 1001 price-drop">notify 1001 price-drop</button></div>
       <p class="demo-note">Runs entirely in your browser on fictional sample data. No network requests.</p>
+      <div class="notify-showcase" aria-labelledby="notify-title">
+        <div class="notify-copy"><div class="section-kicker">WHAT LANDS ON YOUR PHONE</div><h3 id="notify-title">An alert you can act on.</h3><p>When a listing matches a watch, funda-cli sends one message per event: a new match, a listing back on the market, or a price drop. Postcode, price per month, size, bedrooms, and energy label at a glance, with a link to the listing.</p><p class="notify-hint">Try <code>notify 1002</code> or <code>notify 1001 price-drop</code> in the terminal above: it runs the same formatter as <code>funda watch</code>.</p></div>
+        <div class="notify-phone" role="img" aria-label="Example Telegram alerts from funda-cli">
+          <div class="notify-chat-head"><span class="notify-avatar">⌂</span><div><strong>funda-cli</strong><small>bot</small></div></div>
+          <div class="notify-bubble"><b>🏠 New match · For rent (areas-rent)</b>
+Lange Nieuwstraat 5
+3512 PH Utrecht
+€1,650/month · 62 m² · 2 bedrooms · energy label C
+<span class="notify-link">https://example.com/listing/1002</span><time>09:41</time></div>
+          <div class="notify-bubble"><b>🏠 Price drop · For sale (areas-buy)</b>
+Oudegracht 12
+3511 AB Utrecht
+€525,000 · 85 m² · 3 bedrooms · energy label B
+📉 Was €552,000, now €525,000
+<span class="notify-link">https://example.com/listing/1001</span><time>10:02</time></div>
+        </div>
+      </div>
     </section>
     <section class="section container install-section" id="install"><div class="section-heading"><div class="section-kicker">GET STARTED</div><h2>Ready when you are<span class="period">.</span></h2><p>Download a binary, build from source, deploy an always-on watcher with Docker Compose, or hand it to your AI agent.</p></div><div class="install-layout"><div class="install-info"><div class="install-point"><span>01</span><div><strong>Get the binary</strong><p>Download a release for Linux, macOS or Windows, or build from source.</p></div></div><div class="install-point"><span>02</span><div><strong>Configure your watches</strong><p>Set cities, postcode ranges, filters, and notification credentials in JSON or YAML.</p></div></div><div class="install-point"><span>03</span><div><strong>Start monitoring</strong><p>Run on your machine or an always-on Docker host.</p></div></div></div><div class="code-panel"><div class="code-panel-header"><div class="code-tabs" role="tablist" aria-label="Installation method"><button type="button" class="code-tab active" role="tab" aria-selected="true" data-tab="binary">Binary</button><button type="button" class="code-tab" role="tab" aria-selected="false" data-tab="docker">Docker</button><button type="button" class="code-tab" role="tab" aria-selected="false" data-tab="go">Go</button><button type="button" class="code-tab" role="tab" aria-selected="false" data-tab="agent">Agent</button></div><button class="copy-btn" id="copy-command" type="button" aria-label="Copy installation commands">Copy <span>⧉</span></button></div><pre><code id="install-code"><span class="code-comment"># Download the latest release (linux | darwin, amd64 | arm64)</span>
 base=https://github.com/sc0Vu/funda-cli/releases/latest/download

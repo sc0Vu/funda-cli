@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sc0vu/funda-cli/internal/enrich"
+	"github.com/sc0vu/funda-cli/internal/logging"
 	"github.com/sc0vu/funda-cli/internal/model"
 	"github.com/sc0vu/funda-cli/internal/mvgm"
 	"github.com/sc0vu/funda-cli/internal/sitemap"
@@ -78,29 +79,40 @@ func runSync(ctx context.Context, s *store.Store, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-
-	var refs []model.ListingRef
-	var err error
-	switch strings.ToLower(*source) {
-	case "funda":
-		refs, err = sitemap.Fetch(ctx, *profile, *timeout, *url, normalizeCategory(*category))
-	case "mvgm":
-		if normalizeCategory(*category) != "rent" && normalizeCategory(*category) != "all" {
-			return fmt.Errorf("MVGM only supports rent listings")
-		}
-		refs, err = mvgm.Sync(ctx, *profile, *timeout, *city)
-	default:
-		return fmt.Errorf("unknown source %q (use funda or mvgm)", *source)
-	}
+	n, err := syncSource(ctx, s, *source, *city, *category, *url, *profile, *timeout)
 	if err != nil {
 		return err
 	}
-	if err := s.UpsertRefs(ctx, refs); err != nil {
-		return err
-	}
-	fmt.Printf("synced %d %s listing references\n", len(refs), strings.ToLower(*source))
+	fmt.Printf("synced %d %s listing references\n", n, strings.ToLower(*source))
 	fmt.Printf("use enrich then search to view the data\n")
 	return nil
+}
+
+// syncSource discovers listing references and stores them. It returns the
+// number of references found.
+func syncSource(ctx context.Context, s *store.Store, source, city, category, sitemapURL, profile string, timeout time.Duration) (int, error) {
+	var refs []model.ListingRef
+	var err error
+	started := time.Now()
+	switch strings.ToLower(source) {
+	case "funda":
+		refs, err = sitemap.Fetch(ctx, profile, timeout, sitemapURL, normalizeCategory(category))
+	case "mvgm":
+		if normalizeCategory(category) != "rent" && normalizeCategory(category) != "all" {
+			return 0, fmt.Errorf("MVGM only supports rent listings")
+		}
+		refs, err = mvgm.Sync(ctx, profile, timeout, city)
+	default:
+		return 0, fmt.Errorf("unknown source %q (use funda or mvgm)", source)
+	}
+	if err != nil {
+		return 0, err
+	}
+	if err := s.UpsertRefs(ctx, refs); err != nil {
+		return 0, err
+	}
+	logging.From(ctx).Debug("sync finished", "source", strings.ToLower(source), "refs", len(refs), "duration", time.Since(started).Round(time.Millisecond).String())
+	return len(refs), nil
 }
 
 func runEnrich(ctx context.Context, s *store.Store, args []string) error {
@@ -118,6 +130,8 @@ func runEnrich(ctx context.Context, s *store.Store, args []string) error {
 	if err != nil {
 		return err
 	}
+	log := logging.From(ctx)
+	log.Debug("enrich candidates", "source", strings.ToLower(*source), "city", *city, "count", len(refs))
 	ok := 0
 	for _, r := range refs {
 		if strings.ToLower(*source) == "mvgm" && r.Source != "mvgm" {
@@ -131,7 +145,7 @@ func runEnrich(ctx context.Context, s *store.Store, args []string) error {
 		case "funda":
 			l, err := enrich.Fetch(ctx, *profile, *timeout, r.ID)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "[%s] %v\n", r.ID, err)
+				log.Warn("listing fetch failed", "source", "funda", "id", r.ID, "err", err)
 				continue
 			}
 			l.Source = "funda"
@@ -149,21 +163,21 @@ func runEnrich(ctx context.Context, s *store.Store, args []string) error {
 				l.TransactionType = r.TransactionType
 			}
 			if err := s.UpsertListing(ctx, l); err != nil {
-				fmt.Fprintf(os.Stderr, "[%s] store: %v\n", r.ID, err)
+				log.Error("listing store failed", "source", "funda", "id", r.ID, "err", err)
 				continue
 			}
 		case "mvgm":
 			l, d, err := mvgm.Fetch(ctx, *profile, *timeout, r)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "[%s] %v\n", r.ID, err)
+				log.Warn("listing fetch failed", "source", "mvgm", "id", r.ID, "err", err)
 				continue
 			}
 			if err := s.UpsertListing(ctx, l); err != nil {
-				fmt.Fprintf(os.Stderr, "[%s] listing store: %v\n", r.ID, err)
+				log.Error("listing store failed", "source", "mvgm", "id", r.ID, "err", err)
 				continue
 			}
 			if err := s.UpsertRentalDetails(ctx, d); err != nil {
-				fmt.Fprintf(os.Stderr, "[%s] rental detail store: %v\n", r.ID, err)
+				log.Error("rental details store failed", "source", "mvgm", "id", r.ID, "err", err)
 				continue
 			}
 		default:
@@ -558,7 +572,13 @@ Commands:
   funda map     [--source funda|mvgm] [--width 90] [--height 26] [--radius 450] [--buildings] [--no-color] <listing-id>
   funda fetch    [--source funda|mvgm] <listing-id> fetch a single listing for debuging purpose
 
+Global options (before the command):
+  --log-level debug|info|warn|error   log verbosity on stderr (default: info)
+  --log-format text|json              log format (default: text)
+
 Environment:
   FUNDA_DB          SQLite path (default: ./funda.db)
+  FUNDA_LOG_LEVEL   default for --log-level
+  FUNDA_LOG_FORMAT  default for --log-format
 `)
 }

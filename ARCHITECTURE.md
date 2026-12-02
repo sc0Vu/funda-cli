@@ -46,10 +46,12 @@ All HTTP to listing sources goes through `internal/client`, which wraps
 | `internal/enrich` | Funda listing-detail fetch. |
 | `internal/mvgm` | MVGM discovery and detail parsing. |
 | `internal/client` | Browser-impersonating HTTP client. |
+| `internal/alert` | Pure alert-message formatter shared by the monitor and the browser demo (`notify` command). |
+| `internal/logging` | Logger setup (`log/slog`, text or JSON, level from `--log-level`/`FUNDA_LOG_LEVEL`), a `Logger` interface, and context helpers `WithLogger`/`From`. |
 | `internal/monitor` | Monitor config loading/validation (JSON or YAML) and notification providers. |
 | `internal/game`, `internal/gameimage` | Offline price-guessing and House Hunter games, saves, history, optional photos. |
 | `internal/termmap` | Terminal map rendering from Overpass data. |
-| `internal/webdemo` | Offline command interpreter over fictional data for the browser demo. Must not import `store`, `client` or `app`. |
+| `internal/webdemo` | Offline command interpreter over fictional data for the browser demo (`search`, `show`, `guess`, `notify`). Must not import `store`, `client` or `app`. |
 | `site/` | Static GitHub Pages site and browser terminal demo. |
 
 ## Database

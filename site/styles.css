@@ -6,3 +6,17 @@
 @media(max-width:700px){.code-tabs{gap:14px}.code-panel-header{padding:0 12px}}
 .feature-full{position:relative}.agent-snippet{position:absolute;right:28px;top:50%;transform:translateY(-50%);width:min(420px,45%);margin:0;padding:16px 18px;border:1px solid #2f3d46;border-radius:10px;background:#0c1218;font:11.5px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace;color:#d7e6e7;overflow-x:auto}
 @media(max-width:1000px){.agent-snippet{position:static;transform:none;width:auto;margin-top:22px}}
+.notify-showcase{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:center;max-width:980px;margin:90px auto 0}
+.notify-copy h3{font-family:'Space Grotesk',sans-serif;font-size:34px;letter-spacing:-1.2px;margin:10px 0 14px}
+.notify-copy p{color:#99a9b0;line-height:1.75;font-size:15px;margin:0 0 14px}
+.notify-copy code,.notify-hint code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em;color:var(--lime)}
+.notify-hint{font-size:13px!important}
+.notify-phone{border:1px solid #2f3d46;border-radius:22px;background:linear-gradient(180deg,#121b23,#0d141a);padding:16px 16px 20px;box-shadow:0 24px 70px #0005}
+.notify-chat-head{display:flex;align-items:center;gap:11px;padding:2px 4px 14px;border-bottom:1px solid #24313a;margin-bottom:16px}
+.notify-chat-head strong{display:block;font-size:14px}.notify-chat-head small{color:#7f9099;font-size:11px}
+.notify-avatar{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--lime);color:#0b1015;font-weight:800}
+.notify-bubble{position:relative;white-space:pre-line;background:#1b2731;border:1px solid #2a3943;border-radius:4px 16px 16px 16px;padding:12px 14px 22px;margin:0 0 12px;font-size:13.5px;line-height:1.55;color:#e4eef0;max-width:92%}
+.notify-bubble b{font-weight:700}
+.notify-link{color:var(--blue);overflow-wrap:anywhere}
+.notify-bubble time{position:absolute;right:12px;bottom:6px;font-size:10px;color:#748690}
+@media(max-width:860px){.notify-showcase{grid-template-columns:1fr;gap:30px;margin-top:60px}.notify-copy h3{font-size:28px}.notify-bubble{max-width:100%}}

@@ -1,4 +1,4 @@
-# funda-cli v0.1
+# funda-cli
 
 **Project website:** https://sc0vu.github.io/funda-cli/ (GitHub Pages; see [`site/README.md`](site/README.md) for setup).
 
@@ -257,7 +257,9 @@ The `check` and `watch` commands fetch/sync source listings, refresh missing or 
 property details, match configured watches and deliver notifications. They use the
 same SQLite database as the existing CLI. Configuration is JSON or YAML,
 chosen by file extension (`.yaml`/`.yml` is YAML, anything else JSON); see
-`examples/monitor.json` and `examples/monitor.yaml`. Environment variables hold credentials; do not store
+`examples/monitor.json` and `examples/monitor.yaml`. Without `--config`, commands use
+`$FUNDA_CONFIG`, or else the first of `monitor.json`, `monitor.yaml`,
+`monitor.yml` found in the current directory. Environment variables hold credentials; do not store
 Telegram bot tokens in the config file.
 
 ```sh
@@ -286,6 +288,28 @@ listing, e.g. `amstelveen` for 1181-1189, not `amsterdam`. Listings enriched bef
 postcode support have no postcode until their next refresh. The crawler relies on source visibility and cannot
 guarantee immediate discovery. Check source terms and permitted reuse before
 running a public alert service.
+
+### Logging
+
+Logs go to stderr; command output (tables, `--json`) stays on stdout. Choose
+the level with a global flag before the command, or with an environment
+variable:
+
+```sh
+funda --log-level debug check --config monitor.yaml   # every HTTP request, sync and refresh step
+funda --log-level warn watch --config monitor.yaml    # only failures
+FUNDA_LOG_LEVEL=info FUNDA_LOG_FORMAT=json funda watch --config monitor.yaml
+```
+
+| Level | What you see |
+|---|---|
+| `debug` | HTTP requests with status and timing, sync counts, refresh candidates, each refreshed listing |
+| `info` (default) | check start/finish, refresh totals, matches per watch, notifications sent |
+| `warn` | listing fetches that failed (404, 429, timeouts) |
+| `error` | failed checks, notifications or database writes |
+
+`--log-format json` emits one JSON object per line for log collectors. In
+Docker, set `FUNDA_LOG_LEVEL` / `FUNDA_LOG_FORMAT` in `.env`.
 
 Example cron entry (adjust binary and config paths):
 

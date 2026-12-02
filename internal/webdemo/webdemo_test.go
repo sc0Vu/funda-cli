@@ -51,9 +51,21 @@ func TestSearch(t *testing.T) {
 	if Exec("search --city Nowhere") != "No listings found." {
 		t.Error("no match")
 	}
-	for _, in := range []string{"search --category lease", "search --bogus x", "search --city", "search --category", "search city"} {
+	pc := Exec("search --postcode 3511-3512,1053")
+	for _, id := range []string{"1001", "1002", "1008"} {
+		if !strings.Contains(pc, id) {
+			t.Errorf("postcode search missing %s: %q", id, pc)
+		}
+	}
+	if strings.Count(pc, "\n") != 3 || !strings.Contains(pc, "3511 AB") {
+		t.Errorf("postcode search = %q", pc)
+	}
+	if Exec("search --city rotterdam --postcode 3511") != "No listings found." {
+		t.Error("postcode and city should combine")
+	}
+	for _, in := range []string{"search --category lease", "search --postcode xx", "search --postcode 1019-1011", "search --bogus x", "search --city", "search --category", "search city"} {
 		got := Exec(in)
-		if !strings.HasPrefix(got, "error: ") || !strings.HasSuffix(got, "usage: search [--city NAME] [--category rent|buy]") {
+		if !strings.HasPrefix(got, "error: ") || !strings.HasSuffix(got, "usage: search [--city NAME] [--category rent|buy] [--postcode AREAS]") {
 			t.Errorf("%s -> %q", in, got)
 		}
 	}
@@ -61,7 +73,7 @@ func TestSearch(t *testing.T) {
 
 func TestShow(t *testing.T) {
 	got := Exec("show 1001")
-	for _, w := range []string{"Oudegracht 12", "Utrecht", "buy", "525000", "85", "4", "B"} {
+	for _, w := range []string{"Oudegracht 12", "3511 AB", "Utrecht", "buy", "525000", "85", "4", "B"} {
 		if !strings.Contains(got, w) {
 			t.Errorf("missing %q in %q", w, got)
 		}

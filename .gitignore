@@ -37,6 +37,9 @@ go.work.sum
 *.db-shm
 *.db-wal
 __pycache__
-monitor.json
+/monitor.json
 site/funda.wasm
 site/wasm_exec.js
+/monitor.yaml
+/monitor.yml
+/dist/

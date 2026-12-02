@@ -16,6 +16,7 @@ import (
 
 	"github.com/sc0vu/funda-cli/internal/game"
 	"github.com/sc0vu/funda-cli/internal/gameimage"
+	"github.com/sc0vu/funda-cli/internal/model"
 	"github.com/sc0vu/funda-cli/internal/store"
 )
 
@@ -30,6 +31,7 @@ func runGame(ctx context.Context, s *store.Store, args []string) error {
 	fs := flag.NewFlagSet("game "+name, flag.ContinueOnError)
 	mode := fs.String("mode", "buy", "buy or rent")
 	city := fs.String("city", "", "city filter")
+	postcode := fs.String("postcode", "", "comma-separated postcode areas or ranges, e.g. 3511,3512AB,1181-1189")
 	source := fs.String("source", "all", "funda, mvgm or all")
 	rounds := fs.Int("rounds", 5, "maximum rounds")
 	seed := fs.Int64("seed", time.Now().UnixNano(), "repeatable game seed")
@@ -70,8 +72,18 @@ func runGame(ctx context.Context, s *store.Store, args []string) error {
 	if err != nil {
 		return fmt.Errorf("load photo gallery: %w", err)
 	}
+	postcodes, err := model.ParsePostcodes(*postcode)
+	if err != nil {
+		return err
+	}
+	// Canonical form keeps saves and daily seeds stable across spellings.
+	*postcode = strings.Join(postcodes, ",")
 	if *daily {
-		*seed = game.DailySeed(time.Now().UTC(), strings.ToLower(*city), name, *mode)
+		area := strings.ToLower(*city)
+		if *postcode != "" {
+			area += "|" + *postcode
+		}
+		*seed = game.DailySeed(time.Now().UTC(), area, name, *mode)
 	}
 	if *mode != "buy" && *mode != "rent" {
 		return fmt.Errorf("--mode must be buy or rent")
@@ -86,7 +98,7 @@ func runGame(ctx context.Context, s *store.Store, args []string) error {
 	if *mode == "rent" {
 		category = "rent"
 	}
-	ls, err := s.Search(ctx, store.SearchQuery{Source: *source, City: *city, Category: category, Fetched: true, Limit: 10000})
+	ls, err := s.Search(ctx, store.SearchQuery{Source: *source, City: *city, Postcodes: postcodes, Category: category, Fetched: true, Limit: 10000})
 	if err != nil {
 		return err
 	}
@@ -120,8 +132,8 @@ func runGame(ctx context.Context, s *store.Store, args []string) error {
 			if err != nil {
 				return fmt.Errorf("resume hunter: %w", err)
 			}
-			if progress.Mode != *mode || progress.City != *city || progress.Source != *source {
-				return fmt.Errorf("saved mode/city/source differ; supply the saved options")
+			if progress.Mode != *mode || progress.City != *city || progress.Postcode != *postcode || progress.Source != *source {
+				return fmt.Errorf("saved mode/city/postcode/source differ; supply the saved options")
 			}
 			*seed = progress.Seed
 			properties = game.Shuffle(game.FromListings(ls, *mode), *seed)
@@ -150,7 +162,7 @@ func runGame(ctx context.Context, s *store.Store, args []string) error {
 				ids[j] = p.Source + ":" + p.ID
 				prices[j] = p.Price
 			}
-			progress = game.HunterSave{Version: 1, Mode: *mode, City: *city, Source: *source, Seed: *seed, Rounds: n, PropertyIDs: ids, Prices: prices}
+			progress = game.HunterSave{Version: 1, Mode: *mode, City: *city, Postcode: *postcode, Source: *source, Seed: *seed, Rounds: n, PropertyIDs: ids, Prices: prices}
 			if err := game.SaveHunter(savePath, progress); err != nil {
 				return err
 			}

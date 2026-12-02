@@ -15,6 +15,7 @@ type HunterSave struct {
 	Version     int      `json:"version"`
 	Mode        string   `json:"mode"`
 	City        string   `json:"city"`
+	Postcode    string   `json:"postcode,omitempty"`
 	Source      string   `json:"source"`
 	Seed        int64    `json:"seed"`
 	Rounds      int      `json:"rounds"`

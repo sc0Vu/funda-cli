@@ -5,7 +5,7 @@
 - Initial watch baseline is captured **before** the first sync. Already-known references are suppressed when `notify_existing=false`; references discovered in that sync are eligible. `--no-notify` still initializes the watch, deliberately establishing a no-alert baseline.
 - A single 404 is `suspected_removed`; a subsequent successful fetch does not increment the reopening generation. A confirmed removal (two 404s or 410), or an explicitly unavailable/under-option listing, followed by confirmed active status increments it.
 - Notification jobs are stored in SQLite, claimed atomically, and retried with exponential backoff, up to five attempts. Delivery is at-least-once; a crash after sending but before committing can produce a duplicate.
-- Overdue status checks are prioritized ahead of newly missing or modified entries, reducing starvation. `enrich_limit` still caps each watch's work.
+- Overdue status checks are prioritized ahead of newly missing or modified entries, reducing starvation. `enrich_limit` still caps each watch's work per city.
 - A confirmed price reduction is recorded separately and can generate `price_drop` alerts; previous listing-generation alerts are retained. Distinct drops to the same price after an intervening increase are not yet individually identified.
 - HTTP 403/429/5xx preserve the last good property data but change availability to unknown, preventing new notifications until successful verification.
 

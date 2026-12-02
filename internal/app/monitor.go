@@ -20,19 +20,121 @@ import (
 	"github.com/sc0vu/funda-cli/internal/store"
 )
 
-func formatListingMessage(watchName, eventType string, l model.Listing, d *model.RentalDetails) string {
-	message := fmt.Sprintf("🏠 %s (%s): %s\n%s\n€%.0f · %.0f m² · %d bedrooms\n", watchName, eventType, l.Address, l.City, l.Price, l.LivingArea, l.Bedrooms)
-	if d != nil && l.Source == "mvgm" {
-		if d.HasDrawing {
-			message += "📐 Drawing: yes\n"
-			if len(d.DrawingURLs) > 0 {
-				message += "📐 " + d.DrawingURLs[0] + "\n"
-			}
-		} else {
-			message += "📐 Drawing: no\n"
+// formatListingMessage renders one alert. Example:
+//
+//	🏠 New match · For rent (areas-rent)
+//	Oudegracht 12
+//	3511 AB Utrecht
+//	€1,650/month · 62 m² · 2 bedrooms
+//	https://...
+func formatListingMessage(watchName, eventType, eventKey string, l model.Listing, d *model.RentalDetails) string {
+	var b strings.Builder
+	head := "🏠 " + eventLabel(eventType)
+	if offer := offerLabel(l.TransactionType); offer != "" {
+		head += " · " + offer
+	}
+	fmt.Fprintf(&b, "%s (%s)\n", head, watchName)
+	if l.Address != "" {
+		b.WriteString(l.Address + "\n")
+	}
+	location := titleCity(l.City)
+	if l.PostalCode != "" {
+		location = strings.TrimSpace(model.FormatPostcode(l.PostalCode) + " " + location)
+	}
+	if location != "" {
+		b.WriteString(location + "\n")
+	}
+	var facts []string
+	if l.Price > 0 {
+		price := formatEuro(l.Price)
+		if isRent(l.TransactionType) {
+			price += "/month"
+		}
+		facts = append(facts, price)
+	}
+	if l.LivingArea > 0 {
+		facts = append(facts, fmt.Sprintf("%.0f m²", l.LivingArea))
+	}
+	if l.Bedrooms > 0 {
+		facts = append(facts, fmt.Sprintf("%d bedrooms", l.Bedrooms))
+	}
+	if len(facts) > 0 {
+		b.WriteString(strings.Join(facts, " · ") + "\n")
+	}
+	if eventType == "price_drop" {
+		var before, after float64
+		if _, err := fmt.Sscanf(eventKey, "%f-to-%f", &before, &after); err == nil && before > after {
+			fmt.Fprintf(&b, "📉 Was %s, now %s\n", formatEuro(before), formatEuro(after))
 		}
 	}
-	return message + l.URL
+	if d != nil && l.Source == "mvgm" {
+		if d.HasDrawing {
+			b.WriteString("📐 Drawing: yes\n")
+			if len(d.DrawingURLs) > 0 {
+				b.WriteString("📐 " + d.DrawingURLs[0] + "\n")
+			}
+		} else {
+			b.WriteString("📐 Drawing: no\n")
+		}
+	}
+	b.WriteString(l.URL)
+	return b.String()
+}
+
+func eventLabel(eventType string) string {
+	switch eventType {
+	case "new_match":
+		return "New match"
+	case "reopened":
+		return "Back on the market"
+	case "price_drop":
+		return "Price drop"
+	}
+	return eventType
+}
+
+func isRent(transactionType string) bool {
+	t := strings.ToLower(transactionType)
+	return t == "rent" || t == "rental" || t == "huur"
+}
+
+func offerLabel(transactionType string) string {
+	switch strings.ToLower(transactionType) {
+	case "rent", "rental", "huur":
+		return "For rent"
+	case "buy", "sale", "koop":
+		return "For sale"
+	case "newbuild", "nieuwbouw":
+		return "New build"
+	}
+	return ""
+}
+
+// titleCity capitalizes URL-style city names: "den-haag" stays hyphenated
+// but becomes "Den-Haag", "amstelveen" becomes "Amstelveen".
+func titleCity(city string) string {
+	r := []rune(strings.TrimSpace(city))
+	upper := true
+	for i, c := range r {
+		if upper && c >= 'a' && c <= 'z' {
+			r[i] = c - 'a' + 'A'
+		}
+		upper = c == ' ' || c == '-'
+	}
+	return string(r)
+}
+
+// formatEuro renders whole euros with thousands separators, e.g. €1,650.
+func formatEuro(v float64) string {
+	digits := strconv.FormatInt(int64(v+0.5), 10)
+	var out []byte
+	for i := range digits {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			out = append(out, ',')
+		}
+		out = append(out, digits[i])
+	}
+	return "€" + string(out)
 }
 
 func runNotify(ctx context.Context, args []string) error {
@@ -115,125 +217,139 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 		}
 		initializedAtStart[w.Name] = initialized
 		if !initialized && !c.NotifyExisting {
-			if err := s.BaselineKnownRefs(ctx, w.Name, w.Source, w.City, w.Category); err != nil {
-				return err
+			for _, city := range w.Cities {
+				if err := s.BaselineKnownRefs(ctx, w.Name, w.Source, city, w.Category); err != nil {
+					return err
+				}
 			}
 		}
 	}
 	refresh, _ := time.ParseDuration(c.RefreshAfter)
 	cutoff := time.Now().Add(-refresh)
 	// Each source/city/category is discovered once, regardless of watch count.
+	// The Funda sitemap covers all cities, so it is synced once per category.
 	discovered := map[string]bool{}
 	for _, w := range c.Watches {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		key := w.Source + "|" + strings.ToLower(w.City) + "|" + w.Category
-		if discovered[key] {
-			continue
-		}
-		discovered[key] = true
-		if w.City == "" {
-			return fmt.Errorf("watch %s: city is required", w.Name)
-		}
-		var err error
-		if w.Source == "mvgm" {
-			err = runSync(ctx, s, []string{"--source", "mvgm", "--city", w.City})
-		} else {
-			err = runSync(ctx, s, []string{"--source", "funda", "--category", w.Category})
-		}
-		if err != nil {
-			return fmt.Errorf("sync %s: %w", key, err)
+		for _, city := range w.Cities {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			key := w.Source + "|" + city + "|" + w.Category
+			if w.Source != "mvgm" {
+				key = w.Source + "|" + w.Category
+			}
+			if discovered[key] {
+				continue
+			}
+			discovered[key] = true
+			var err error
+			if w.Source == "mvgm" {
+				err = runSync(ctx, s, []string{"--source", "mvgm", "--city", city})
+			} else {
+				err = runSync(ctx, s, []string{"--source", "funda", "--category", w.Category})
+			}
+			if err != nil {
+				return fmt.Errorf("sync %s: %w", key, err)
+			}
 		}
 	}
 	// Refresh new and stale listings before evaluating any watch.
 	refreshed := map[string]bool{}
 	priceDrops := map[string]string{}
+	var candidates []model.ListingRef
 	for _, w := range c.Watches {
-		refs, err := s.RefreshCandidates(ctx, w.Source, w.City, w.Category, cutoff, c.EnrichLimit)
-		if err != nil {
-			return err
-		}
-		for _, r := range refs {
-			key := r.Source + "|" + r.ID
-			if refreshed[key] {
-				continue
+		for _, city := range w.Cities {
+			refs, err := s.RefreshCandidates(ctx, w.Source, city, w.Category, cutoff, c.EnrichLimit)
+			if err != nil {
+				return err
 			}
-			refreshed[key] = true
-			var l model.Listing
-			if r.Source == "mvgm" {
-				var d model.RentalDetails
-				l, d, err = mvgm.Fetch(ctx, "chrome", 30*time.Second, r)
-				if err == nil {
-					err = s.UpsertListing(ctx, l)
-				}
-				if err == nil {
-					err = s.UpsertRentalDetails(ctx, d)
-				}
-			} else {
-				l, err = enrich.Fetch(ctx, "chrome", 30*time.Second, r.ID)
-				if err == nil {
-					l.Source = r.Source
-					l.ID = r.ID
-					if l.URL == "" {
-						l.URL = r.URL
-					}
-					if l.City == "" {
-						l.City = r.City
-					}
-					if l.TransactionType == "" {
-						l.TransactionType = r.TransactionType
-					}
-					err = s.UpsertListing(ctx, l)
-				}
+			candidates = append(candidates, refs...)
+		}
+	}
+	for _, r := range candidates {
+		var err error
+		key := r.Source + "|" + r.ID
+		if refreshed[key] {
+			continue
+		}
+		refreshed[key] = true
+		var l model.Listing
+		if r.Source == "mvgm" {
+			var d model.RentalDetails
+			l, d, err = mvgm.Fetch(ctx, "chrome", 30*time.Second, r)
+			if err == nil {
+				err = s.UpsertListing(ctx, l)
 			}
 			if err == nil {
-				err = s.RecordFetchSuccess(ctx, r.Source, r.ID, l.Status, c.StatusRefresh.Interval)
+				err = s.UpsertRentalDetails(ctx, d)
 			}
-			if err == nil && l.Price > 0 {
-				k, pe := s.CurrentPriceEvent(ctx, r.Source, r.ID, l.Price)
-				if pe != nil {
+		} else {
+			l, err = enrich.Fetch(ctx, "chrome", 30*time.Second, r.ID)
+			if err == nil {
+				l.Source = r.Source
+				l.ID = r.ID
+				if l.URL == "" {
+					l.URL = r.URL
+				}
+				if l.City == "" {
+					l.City = r.City
+				}
+				if l.TransactionType == "" {
+					l.TransactionType = r.TransactionType
+				}
+				err = s.UpsertListing(ctx, l)
+			}
+		}
+		if err == nil {
+			err = s.RecordFetchSuccess(ctx, r.Source, r.ID, l.Status, c.StatusRefresh.Interval)
+		}
+		if err == nil && l.Price > 0 {
+			k, pe := s.CurrentPriceEvent(ctx, r.Source, r.ID, l.Price)
+			if pe != nil {
+				return pe
+			}
+			if k != "" {
+				if pe = s.SavePriceDrop(ctx, r.Source, r.ID, k); pe != nil {
 					return pe
 				}
-				if k != "" {
-					if pe = s.SavePriceDrop(ctx, r.Source, r.ID, k); pe != nil {
-						return pe
-					}
-					priceDrops[key] = k
-				}
+				priceDrops[key] = k
 			}
-			if err == nil {
-				err = s.MarkEnrichedLastmod(ctx, r.Source, r.ID, r.LastMod)
+		}
+		if err == nil {
+			err = s.MarkEnrichedLastmod(ctx, r.Source, r.ID, r.LastMod)
+		}
+		if err != nil {
+			var he *client.HTTPStatusError
+			code := 0
+			if errors.As(err, &he) {
+				code = he.Code
 			}
-			if err != nil {
-				var he *client.HTTPStatusError
-				code := 0
-				if errors.As(err, &he) {
-					code = he.Code
-				}
-				retry := c.StatusRefresh.Interval("unknown")
-				if code == http.StatusNotFound {
-					retry = c.StatusRefresh.Interval("suspected_removed")
-				}
-				if code == http.StatusGone {
-					retry = c.StatusRefresh.Interval("removed")
-				}
-				if code == http.StatusTooManyRequests {
-					retry = 2 * time.Hour
-				}
-				if recordErr := s.RecordFetchFailure(ctx, r.Source, r.ID, code, retry); recordErr != nil {
-					return recordErr
-				}
-				fmt.Fprintf(os.Stderr, "enrich %s/%s: %v\n", r.Source, r.ID, err)
+			retry := c.StatusRefresh.Interval("unknown")
+			if code == http.StatusNotFound {
+				retry = c.StatusRefresh.Interval("suspected_removed")
 			}
+			if code == http.StatusGone {
+				retry = c.StatusRefresh.Interval("removed")
+			}
+			if code == http.StatusTooManyRequests {
+				retry = 2 * time.Hour
+			}
+			if recordErr := s.RecordFetchFailure(ctx, r.Source, r.ID, code, retry); recordErr != nil {
+				return recordErr
+			}
+			fmt.Fprintf(os.Stderr, "enrich %s/%s: %v\n", r.Source, r.ID, err)
 		}
 	}
 	for _, w := range c.Watches {
 		initialized := initializedAtStart[w.Name]
 		// Query all matching listings; use fetched_at to exclude stale records.
-		listings, err := s.Search(ctx, store.SearchQuery{Source: w.Source, City: w.City, Category: w.Category, MaxPrice: w.MaxPrice, MinArea: w.MinArea, Fetched: true, Limit: 100000})
-		if err != nil {
-			return err
+		var listings []model.Listing
+		for _, city := range w.Cities {
+			found, err := s.Search(ctx, store.SearchQuery{Source: w.Source, City: city, Postcodes: w.Postcodes, Category: w.Category, MaxPrice: w.MaxPrice, MinArea: w.MinArea, Fetched: true, Limit: 100000})
+			if err != nil {
+				return err
+			}
+			listings = append(listings, found...)
 		}
 		matches := 0
 		for _, l := range listings {
@@ -292,12 +408,12 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 						continue
 					}
 					var details *model.RentalDetails
-						if l.Source == "mvgm" {
-							if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
-								details = &d
-							}
+					if l.Source == "mvgm" {
+						if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
+							details = &d
 						}
-						message := formatListingMessage(w.Name, eventType, l, details)
+					}
+					message := formatListingMessage(w.Name, eventType, eventKey, l, details)
 					sendErr := monitor.Send(ctx, c.Providers[name], message)
 					if err := s.CompleteJob(ctx, w.Name, l.Source, l.ID, name, generation, eventType, eventKey, sendErr); err != nil {
 						return err
@@ -334,7 +450,10 @@ func runWatchList(args []string) error {
 		fmt.Println("No watch rules configured")
 	}
 	for _, w := range c.Watches {
-		fmt.Printf("\n%s\n  Source: %s | Category: %s | City: %s\n", w.Name, w.Source, w.Category, w.City)
+		fmt.Printf("\n%s\n  Source: %s | Category: %s | Cities: %s\n", w.Name, w.Source, w.Category, strings.Join(w.Cities, ", "))
+		if len(w.Postcodes) > 0 {
+			fmt.Printf("  Postcodes: %s\n", strings.Join(w.Postcodes, ", "))
+		}
 		fmt.Printf("  Max price: %.0f | Min area: %.0f m² | Min bedrooms: %d\n", w.MaxPrice, w.MinArea, w.MinBedrooms)
 		fmt.Printf("  Notify: %s\n", strings.Join(w.Notify, ", "))
 	}

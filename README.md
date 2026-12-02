@@ -12,11 +12,24 @@ The first version deliberately separates three concerns:
 
 The bundled enrichment adapter calls Funda API, thanks for `pyfunda`. Funda does not provide a public consumer developer API; internal endpoints may change and use may be subject to Funda's terms. Keep request volume low and use this for personal research.
 
-## Requirements
+## Install
 
-- Go 1.25+
+Download a prebuilt binary from
+[GitHub Releases](https://github.com/sc0Vu/funda-cli/releases): pick
+`funda_<os>_<arch>.tar.gz` (`.zip` on Windows; os is `linux`, `darwin` or
+`windows`, arch is `amd64` or `arm64`), check it against `checksums.txt`,
+extract, and put `funda` on your `PATH`.
 
-## Build
+```bash
+curl -fsSLO https://github.com/sc0Vu/funda-cli/releases/latest/download/funda_linux_amd64.tar.gz
+tar -xzf funda_linux_amd64.tar.gz
+sudo mv funda_linux_amd64/funda /usr/local/bin/
+funda version
+```
+
+## Build from source
+
+Requires Go 1.25+.
 
 ```bash
 go mod tidy
@@ -70,11 +83,52 @@ Now search locally by structured fields:
   --fetched
 ```
 
+Narrow results to postcode areas. Each entry is a prefix: a district (`35`),
+a 4-digit area (`3511`) or a full postcode (`3511 AB`). An inclusive range
+`LO-HI` takes two entries of the same form (`1181-1189`, `3511AA-3511KZ`).
+Separate several entries with commas. Postcodes come from listing details,
+so only fetched listings match:
+
+```bash
+./funda search --city utrecht --postcode 3511,3512 --category rent
+./funda search --postcode "3584 CS"
+./funda search --postcode 1181-1189,1111-1113,1115
+```
+
 View one listing:
 
 ```bash
 ./funda view 12345678
 ```
+
+## Use with AI agents
+
+[`skills/funda-cli/SKILL.md`](skills/funda-cli/SKILL.md) is an
+[Agent Skill](https://agentskills.io) that teaches an agent to install and run
+`funda`: the sync/enrich/search pipeline, postcode syntax, `--json` output and
+watch configs. It is also included in every release archive.
+
+For Claude Code, install it for all projects:
+
+```bash
+mkdir -p ~/.claude/skills/funda-cli
+curl -fsSL https://raw.githubusercontent.com/sc0Vu/funda-cli/main/skills/funda-cli/SKILL.md \
+  -o ~/.claude/skills/funda-cli/SKILL.md
+```
+
+Other agents that support the Agent Skills format can load the same folder;
+otherwise paste the file into the agent's instructions. `search --json` and
+`view --json` give machine-readable output.
+
+## Development
+
+See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the package layout, data flow and
+database schema. CI runs gofmt, vet and race tests on every push to `main` and
+every pull request. Publishing a GitHub release builds and attaches compressed
+binaries for Linux, macOS and Windows (amd64 and arm64) plus `checksums.txt`.
+Archive names carry no version, so `releases/latest/download/<name>` links
+always fetch the newest release.
+Build the same archives locally with `make release VERSION=vX.Y.Z`.
 
 ## Database
 
@@ -156,6 +210,7 @@ Games use enriched listings already stored in the local SQLite database. Run `sy
 
 # House Hunter: buying and renting
 ./funda game hunter --mode buy --city utrecht --budget 375000
+./funda game guess --mode buy --city utrecht --postcode 3511,3512
 ./funda game hunter --mode rent --city utrecht --income 4500 --income-multiplier 3
 ```
 
@@ -200,8 +255,9 @@ Inspections, rival bids, and rental-selection outcomes are fictional. They must 
 
 The `check` and `watch` commands fetch/sync source listings, refresh missing or stale
 property details, match configured watches and deliver notifications. They use the
-same SQLite database as the existing CLI. Configuration is JSON (see
-`examples/monitor.json`). Environment variables hold credentials; do not store
+same SQLite database as the existing CLI. Configuration is JSON or YAML,
+chosen by file extension (`.yaml`/`.yml` is YAML, anything else JSON); see
+`examples/monitor.json` and `examples/monitor.yaml`. Environment variables hold credentials; do not store
 Telegram bot tokens in the config file.
 
 ```sh
@@ -218,8 +274,16 @@ successful check establishes a baseline when `notify_existing` is false. Each
 watch can name multiple providers, and delivery status is stored per
 watch/property/provider. Supported providers: Telegram and HTTPS JSON webhook.
 SMTP/email is planned, not yet implemented. A check refreshes up to
-`enrich_limit` missing/stale properties per watch, so a large initial backfill
-may require several checks. The crawler relies on source visibility and cannot
+`enrich_limit` missing/stale properties per watch city, so a large initial backfill
+may require several checks. A watch can cover several
+cities with `"cities": ["amstelveen", "diemen"]` (combined with `city` if both
+are set). Add `"postcodes": ["1181-1189", "3511", "3512AB"]` to alert only on
+properties in those postcode areas (same syntax as `search --postcode`:
+prefixes or inclusive ranges). Postcodes are matched in every listed city. At
+least one city is required, because discovery and refresh run per city and
+postcodes are only known after details are fetched. Use the city named on the
+listing, e.g. `amstelveen` for 1181-1189, not `amsterdam`. Listings enriched before
+postcode support have no postcode until their next refresh. The crawler relies on source visibility and cannot
 guarantee immediate discovery. Check source terms and permitted reuse before
 running a public alert service.
 

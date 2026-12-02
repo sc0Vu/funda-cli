@@ -26,6 +26,8 @@ var (
 	energyRE      = regexp.MustCompile(`(?i)Energielabel\s*([A-G][+]{0,4})`)
 	statusRE      = regexp.MustCompile(`(?i)Status\s*(Te huur|Verhuurd onder voorbehoud|Verhuurd)`)
 	availableRE   = regexp.MustCompile(`(?i)Beschikbaar vanaf\s*([^|]+?)(?:Complex|Plattegrond|Kenmerken|$)`)
+	postcodeRE    = regexp.MustCompile(`\b([1-9][0-9]{3})\s?([A-Z]{2})\b`)
+	urlPostcodeRE = regexp.MustCompile(`(?i)/object/[^/]*?-([1-9][0-9]{3})([a-z]{2})-`)
 	addressRE     = regexp.MustCompile(`(?i)(?:Te huur|Verhuurd onder voorbehoud):\s*([^,]+),\s*([a-zA-ZÀ-ÿ' -]+)`)
 	rentRE        = regexp.MustCompile(`(?:€|&euro;)(?:\s|&nbsp;)*([\d.]+)(?:,\d{2}|,-)?`)
 	serviceRE     = regexp.MustCompile(`(?i)Servicekosten\s*€\s*([0-9][0-9.]*)`)
@@ -163,6 +165,12 @@ func Fetch(ctx context.Context, profile string, timeout time.Duration, ref model
 		l.Address = strings.TrimSpace(m[1])
 		if l.City == "" {
 			l.City = strings.TrimSpace(m[2])
+		}
+	}
+	l.PostalCode = postcodeFromURL(ref.URL)
+	if l.PostalCode == "" {
+		if m := postcodeRE.FindStringSubmatch(text); len(m) > 0 {
+			l.PostalCode = m[1] + m[2]
 		}
 	}
 	l.Price = parseFirstNumber(rentRE, text)
@@ -347,4 +355,14 @@ func resolveDrawingURL(u string) string {
 		return u
 	}
 	return ""
+}
+
+// postcodeFromURL reads the postcode MVGM embeds in object slugs, e.g.
+// /object/bilthoven-3722zc-118-spreeuwlaan-<hash>/ gives "3722ZC".
+func postcodeFromURL(raw string) string {
+	m := urlPostcodeRE.FindStringSubmatch(raw)
+	if len(m) == 0 {
+		return ""
+	}
+	return m[1] + strings.ToUpper(m[2])
 }

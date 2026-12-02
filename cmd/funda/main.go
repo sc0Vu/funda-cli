@@ -10,7 +10,15 @@ import (
 	"github.com/sc0vu/funda-cli/internal/app"
 )
 
+// version is set at release build time with -ldflags "-X main.version=vX.Y.Z".
+var version = "dev"
+
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "version" || os.Args[1] == "--version") {
+		fmt.Println("funda", version)
+		return
+	}
+
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 

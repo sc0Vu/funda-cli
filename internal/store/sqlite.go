@@ -112,6 +112,8 @@ CREATE TABLE IF NOT EXISTS rental_details (
 	for _, migration := range []struct{ table, col, def string }{
 		{"rental_details", "has_drawing", "INTEGER NOT NULL DEFAULT 0"},
 		{"rental_details", "drawing_urls", "TEXT"},
+		// Stored normalized (e.g. "3511AB"); filled in when details are fetched.
+		{"listings", "postal_code", "TEXT"},
 	} {
 		exists, e := s.columnExists(migration.table, migration.col)
 		if e != nil {
@@ -346,14 +348,14 @@ func (s *Store) UpsertListing(ctx context.Context, l model.Listing) error {
 		return fmt.Errorf("listing %q has empty source", l.ID)
 	}
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO listings(source,id,url,transaction_type,city,address,price,living_area,bedrooms,rooms,energy_label,latitude,longitude,status,fetched_at)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+INSERT INTO listings(source,id,url,transaction_type,city,address,postal_code,price,living_area,bedrooms,rooms,energy_label,latitude,longitude,status,fetched_at)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(source,id) DO UPDATE SET
  url=excluded.url, transaction_type=excluded.transaction_type, city=excluded.city,
- address=excluded.address, price=excluded.price, living_area=excluded.living_area,
+ address=excluded.address, postal_code=excluded.postal_code, price=excluded.price, living_area=excluded.living_area,
  bedrooms=excluded.bedrooms, rooms=excluded.rooms, energy_label=excluded.energy_label,
  latitude=excluded.latitude, longitude=excluded.longitude, status=excluded.status, fetched_at=excluded.fetched_at`,
-		l.Source, l.ID, l.URL, l.TransactionType, l.City, l.Address, l.Price, l.LivingArea, l.Bedrooms, l.Rooms, l.EnergyLabel, l.Latitude, l.Longitude, l.Status, l.FetchedAt)
+		l.Source, l.ID, l.URL, l.TransactionType, l.City, l.Address, model.NormalizePostcode(l.PostalCode), l.Price, l.LivingArea, l.Bedrooms, l.Rooms, l.EnergyLabel, l.Latitude, l.Longitude, l.Status, l.FetchedAt)
 	return err
 }
 
@@ -405,9 +407,14 @@ func (s *Store) RentalDetails(ctx context.Context, source, id string) (model.Ren
 }
 
 type SearchQuery struct {
-	ID        string
-	Source    string
-	City      string
+	ID     string
+	Source string
+	City   string
+	// Postcodes restricts results to listings whose postcode lies in any of
+	// the normalized areas: prefixes or "LO-HI" ranges (see
+	// model.ParsePostcodes). Listings without
+	// fetched details have no postcode and never match.
+	Postcodes []string
 	Category  string
 	MaxPrice  float64
 	MinArea   float64
@@ -435,6 +442,20 @@ func (s *Store) Search(ctx context.Context, q SearchQuery) ([]model.Listing, err
 		where = append(where, "r.transaction_type=?")
 		args = append(args, q.Category)
 	}
+	if len(q.Postcodes) > 0 {
+		var ors []string
+		for _, p := range q.Postcodes {
+			lo, hi := model.PostcodeRange(model.NormalizePostcode(p))
+			if lo == hi {
+				ors = append(ors, "l.postal_code LIKE ?")
+				args = append(args, lo+"%")
+				continue
+			}
+			ors = append(ors, "(LENGTH(l.postal_code) >= ? AND SUBSTR(l.postal_code,1,?) BETWEEN ? AND ?)")
+			args = append(args, len(lo), len(lo), lo, hi)
+		}
+		where = append(where, "("+strings.Join(ors, " OR ")+")")
+	}
 	if q.MaxPrice > 0 {
 		where = append(where, "l.price > 0 AND l.price <= ?")
 		args = append(args, q.MaxPrice)
@@ -460,7 +481,7 @@ func (s *Store) Search(ctx context.Context, q SearchQuery) ([]model.Listing, err
 	args = append(args, limit)
 	query := fmt.Sprintf(`
 SELECT r.source,r.id,r.url,r.transaction_type,r.city,
- COALESCE(l.address,''),COALESCE(l.price,0),COALESCE(l.living_area,0),
+ COALESCE(l.address,''),COALESCE(l.postal_code,''),COALESCE(l.price,0),COALESCE(l.living_area,0),
  COALESCE(l.bedrooms,0),COALESCE(l.rooms,0),COALESCE(l.energy_label,''),
  COALESCE(l.latitude,0),COALESCE(l.longitude,0),COALESCE(l.status,''),COALESCE(l.fetched_at,''),
  CASE WHEN l.id IS NULL THEN 0 ELSE 1 END,r.last_seen_at
@@ -479,7 +500,7 @@ LIMIT ?`, clause)
 		var l model.Listing
 		var has int
 		var last string
-		if err := rows.Scan(&l.Source, &l.ID, &l.URL, &l.TransactionType, &l.City, &l.Address, &l.Price, &l.LivingArea, &l.Bedrooms, &l.Rooms, &l.EnergyLabel, &l.Latitude, &l.Longitude, &l.Status, &l.FetchedAt, &has, &last); err != nil {
+		if err := rows.Scan(&l.Source, &l.ID, &l.URL, &l.TransactionType, &l.City, &l.Address, &l.PostalCode, &l.Price, &l.LivingArea, &l.Bedrooms, &l.Rooms, &l.EnergyLabel, &l.Latitude, &l.Longitude, &l.Status, &l.FetchedAt, &has, &last); err != nil {
 			return nil, err
 		}
 		l.HasDetails = has != 0

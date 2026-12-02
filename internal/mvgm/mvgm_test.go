@@ -43,3 +43,16 @@ func TestParseDrawing(t *testing.T) {
 		})
 	}
 }
+
+func TestPostcodeFromURL(t *testing.T) {
+	cases := map[string]string{
+		"https://ikwilhuren.nu/object/bilthoven-3722zc-118-spreeuwlaan-2cece795/":  "3722ZC",
+		"https://ikwilhuren.nu/object/de-meern-3454ew-8-nyevelthof-782bca21fe6f7/": "3454EW",
+		"https://ikwilhuren.nu/object/utrecht-centrum-appartement/":                "",
+	}
+	for raw, want := range cases {
+		if got := postcodeFromURL(raw); got != want {
+			t.Errorf("postcodeFromURL(%q) = %q want %q", raw, got, want)
+		}
+	}
+}

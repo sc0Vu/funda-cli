@@ -1,0 +1,53 @@
+---
+name: monitor-config
+description: Write, convert or debug a funda-cli monitor config (monitor.json or monitor.yaml) - watches, cities, postcode areas, filters and notification providers. Use when the user wants to watch properties in an area, set up alerts, or asks why a watch gets no matches.
+---
+
+# Monitor config
+
+Schema source of truth: `internal/monitor/config.go` (`Config`, `Watch`,
+`Provider`, validation in `Load`). JSON or YAML (`.yaml`/`.yml`), same field
+names. Examples: `examples/monitor.json`, `examples/monitor.yaml`.
+
+## Writing watches
+
+- `source`: `funda` (rent, buy, newbuild) or `mvgm` (rent only).
+- `city` and/or `cities`: at least one. Use the city on the listing, which
+  is often a suburb, not the nearest big city. Check what exists:
+  `sqlite3 "${FUNDA_DB:-funda.db}" "SELECT city, COUNT(*) FROM listing_refs GROUP BY city ORDER BY 2 DESC"`
+  For a postcode list, group the postcodes by their city and use one watch
+  per group, or one watch with all those `cities`. Postcodes are matched in
+  every city of the watch.
+- `postcodes`: prefixes (`"35"`, `"3511"`, `"3511AB"`) or inclusive ranges
+  of the same form (`"1181-1189"`, `"3511AA-3511KZ"`). Quote them in YAML.
+- `max_price`, `min_area`, `min_bedrooms`: 0 means no filter.
+- `notify`: names from `providers`. Provider credentials are env var names
+  (`token_env`, `chat_id_env`, `url_env`, `username_env`, `password_env`);
+  never put secrets in the file.
+- Names must be unique. `notify_existing: false` means the first run only
+  baselines existing listings and alerts on later ones.
+
+## Checking a config
+
+```sh
+go run ./cmd/funda watch list --config monitor.yaml        # parses + validates
+go run ./cmd/funda notify test --config monitor.yaml --provider NAME
+FUNDA_DB=/tmp/check.db go run ./cmd/funda check --config monitor.yaml --no-notify
+```
+
+`check` hits live sites; ask before running it, and run it against a copy of
+the database.
+
+## No matches?
+
+1. City spelled as in `listing_refs` (lower case is fine)?
+2. Details fetched? Postcode, price and area exist only after enrichment;
+   `enrich_limit` per city per check, so a backfill takes several checks.
+3. Listings fetched before postcode support have empty `postal_code` until
+   refreshed.
+4. Baselined: listings known before the watch's first run do not alert
+   unless `notify_existing` is true.
+5. Inspect: `FUNDA_DB=... go run ./cmd/funda search --city X --postcode Y --fetched`.
+
+Personal configs at the repo root (`monitor.json`, `monitor.yaml`) are
+gitignored; keep them out of commits.

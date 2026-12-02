@@ -1,0 +1,33 @@
+---
+name: cut-release
+description: Cut a funda-cli GitHub release so CI tests it and uploads compressed binaries. Use when the user asks to release, tag, publish a version, or ship binaries.
+disable-model-invocation: true
+---
+
+# Cut a release
+
+Publishing a GitHub release triggers `.github/workflows/release.yml`: it runs
+vet and race tests on the tag, then `scripts/package-release.sh` builds
+`funda_<os>_<arch>.tar.gz` (`.zip` for Windows; no version in the name) for linux, darwin and
+windows on amd64 and arm64, plus `checksums.txt`, and uploads them to the
+release. Binaries report the tag via `funda version`.
+
+Publishing is outward-facing. Confirm the version and target commit with the
+user before step 4.
+
+1. Make sure `main` is clean and pushed, and CI is green:
+   `git status`, `git fetch && git status -sb`, `gh run list --branch main --limit 3`.
+2. Pick the version (semver, `v` prefix). Last one: `gh release list --limit 5`.
+3. Optional local dry run: `make release VERSION=vX.Y.Z` then inspect `dist/`.
+4. Publish:
+   `gh release create vX.Y.Z --target main --title vX.Y.Z --generate-notes`
+5. Watch it: `gh run list --workflow release.yml --limit 1`, then
+   `gh run watch <id>`.
+6. Verify assets: `gh release view vX.Y.Z --json assets -q '.assets[].name'`
+   should list 6 archives and `checksums.txt`.
+
+If the run failed after the release was published, fix on `main`, then rerun
+for the same tag with
+`gh workflow run release.yml -f tag=vX.Y.Z` (the tag still points at the old
+commit; move it only if the user agrees). Uploads use `--clobber`, so reruns
+replace assets.

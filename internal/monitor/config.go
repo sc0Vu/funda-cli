@@ -4,7 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
+
+	"github.com/sc0vu/funda-cli/internal/model"
+	"sigs.k8s.io/yaml"
 )
 
 type Config struct {
@@ -59,21 +64,77 @@ type Provider struct {
 	To          []string `json:"to,omitempty"`
 }
 type Watch struct {
-	Name        string   `json:"name"`
-	Source      string   `json:"source"`
-	City        string   `json:"city"`
-	Category    string   `json:"category"`
-	MaxPrice    float64  `json:"max_price"`
-	MinArea     float64  `json:"min_area"`
-	MinBedrooms int      `json:"min_bedrooms"`
-	Notify      []string `json:"notify"`
+	Name   string `json:"name"`
+	Source string `json:"source"`
+	City   string `json:"city"`
+	// Cities lists further cities for the same rule. Load merges City and
+	// Cities into Cities (lower case, deduplicated); use Cities after Load.
+	Cities []string `json:"cities,omitempty"`
+	// Postcodes optionally narrows the watch to postcode areas within its
+	// cities, e.g. ["3511", "3512AB", "1181-1189"]; empty means all.
+	Postcodes   StringList `json:"postcodes,omitempty"`
+	Category    string     `json:"category"`
+	MaxPrice    float64    `json:"max_price"`
+	MinArea     float64    `json:"min_area"`
+	MinBedrooms int        `json:"min_bedrooms"`
+	Notify      []string   `json:"notify"`
 }
 
+// StringList decodes a list whose items may be strings or numbers, so an
+// unquoted YAML postcode such as 3513 is accepted as "3513".
+type StringList []string
+
+func (l *StringList) UnmarshalJSON(b []byte) error {
+	var raw []json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return fmt.Errorf("expected a list: %w", err)
+	}
+	out := make(StringList, 0, len(raw))
+	for _, item := range raw {
+		var s string
+		if err := json.Unmarshal(item, &s); err == nil {
+			out = append(out, s)
+			continue
+		}
+		var n json.Number
+		if err := json.Unmarshal(item, &n); err != nil {
+			return fmt.Errorf("list item %s must be a string or number", item)
+		}
+		out = append(out, n.String())
+	}
+	*l = out
+	return nil
+}
+
+// DefaultPath picks the config file used when --config is not given:
+// $FUNDA_CONFIG if set, otherwise the first existing of monitor.json,
+// monitor.yaml and monitor.yml in the current directory, otherwise
+// monitor.json (so the "file not found" error names the usual file).
+func DefaultPath() string {
+	if p := os.Getenv("FUNDA_CONFIG"); p != "" {
+		return p
+	}
+	for _, p := range []string{"monitor.json", "monitor.yaml", "monitor.yml"} {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return "monitor.json"
+}
+
+// Load reads a monitor config. Files ending in .yaml or .yml are parsed as
+// YAML; anything else as JSON. Both use the same field names.
 func Load(path string) (Config, error) {
 	var c Config
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return c, err
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".yaml", ".yml":
+		if b, err = yaml.YAMLToJSON(b); err != nil {
+			return c, fmt.Errorf("parse config: %w", err)
+		}
 	}
 	if err = json.Unmarshal(b, &c); err != nil {
 		return c, fmt.Errorf("parse config: %w", err)
@@ -118,11 +179,24 @@ func Load(path string) (Config, error) {
 		return c, fmt.Errorf("refresh_after: %w", err)
 	}
 	names := map[string]bool{}
-	for _, w := range c.Watches {
+	for i, w := range c.Watches {
 		if w.Name == "" || names[w.Name] {
 			return c, fmt.Errorf("watch names must be nonempty and unique")
 		}
 		names[w.Name] = true
+		cities := []string{}
+		seen := map[string]bool{}
+		for _, city := range append([]string{w.City}, w.Cities...) {
+			city = strings.ToLower(strings.TrimSpace(city))
+			if city != "" && !seen[city] {
+				seen[city] = true
+				cities = append(cities, city)
+			}
+		}
+		if len(cities) == 0 {
+			return c, fmt.Errorf("watch %s: city or cities is required", w.Name)
+		}
+		c.Watches[i].Cities = cities
 		if w.Source != "funda" && w.Source != "mvgm" {
 			return c, fmt.Errorf("watch %s: source must be funda or mvgm", w.Name)
 		}
@@ -134,6 +208,16 @@ func Load(path string) (Config, error) {
 		}
 		if w.MaxPrice < 0 || w.MinArea < 0 || w.MinBedrooms < 0 {
 			return c, fmt.Errorf("watch %s: negative filters", w.Name)
+		}
+		if len(w.Postcodes) > 0 {
+			codes, err := model.ParsePostcodes(strings.Join(w.Postcodes, ","))
+			if err != nil {
+				return c, fmt.Errorf("watch %s: %w", w.Name, err)
+			}
+			if len(codes) == 0 {
+				return c, fmt.Errorf("watch %s: postcodes must not be blank", w.Name)
+			}
+			c.Watches[i].Postcodes = codes
 		}
 		for _, n := range w.Notify {
 			if _, ok := c.Providers[n]; !ok {

@@ -1,0 +1,37 @@
+# YAML form of examples/monitor.json. Field names are identical.
+# Use with: funda check --config examples/monitor.yaml
+interval: 10m
+refresh_after: 30m
+enrich_limit: 50
+notify_existing: false
+
+providers:
+  telegram_personal:
+    type: telegram
+    token_env: TELEGRAM_BOT_TOKEN
+    chat_id_env: TELEGRAM_CHAT_ID
+
+watches:
+  # One rule across several cities. Postcodes are matched in every listed
+  # city: a single area ("3513"), a prefix ("35") or an inclusive range
+  # ("1181-1189").
+  - name: amsterdam-area-rent
+    source: funda
+    cities: [amstelveen, diemen, duivendrecht, weesp]
+    category: rent
+    max_price: 2000
+    min_area: 40
+    postcodes:
+      - "1181-1189"
+      - "1111-1113"
+      - "1115"
+      - "1381-1384"
+    notify: [telegram_personal]
+
+  - name: utrecht-rent
+    source: funda
+    city: utrecht
+    category: rent
+    max_price: 1800
+    postcodes: ["3513", "3514", "3521-3523", "3533"]
+    notify: [telegram_personal]

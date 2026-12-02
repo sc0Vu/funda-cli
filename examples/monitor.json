@@ -1,0 +1,64 @@
+{
+  "interval": "10m",
+  "refresh_after": "30m",
+  "enrich_limit": 50,
+  "notify_existing": false,
+  "providers": {
+    "telegram_personal": {
+      "type": "telegram",
+      "token_env": "TELEGRAM_BOT_TOKEN",
+      "chat_id_env": "TELEGRAM_CHAT_ID"
+    },
+    "my_webhook": {
+      "type": "webhook",
+      "url_env": "FUNDA_WEBHOOK_URL"
+    },
+    "email_personal": {
+      "type": "smtp",
+      "host": "smtp.gmail.com",
+      "port": 587,
+      "username_env": "SMTP_USERNAME",
+      "password_env": "SMTP_PASSWORD",
+      "from": "your-email@gmail.com",
+      "to": [
+        "your-email@gmail.com"
+      ]
+    }
+  },
+  "watches": [
+    {
+      "name": "utrecht-rent",
+      "source": "mvgm",
+      "city": "utrecht",
+      "category": "rent",
+      "max_price": 1600,
+      "min_area": 40,
+      "min_bedrooms": 1,
+      "notify": [
+        "telegram_personal",
+        "email_personal"
+      ]
+    },
+    {
+      "name": "utrecht-buy",
+      "source": "funda",
+      "city": "utrecht",
+      "postcodes": ["3513", "3521-3523", "3581AB"],
+      "category": "buy",
+      "max_price": 450000,
+      "min_area": 60,
+      "notify": [
+        "telegram_personal",
+        "my_webhook"
+      ]
+    }
+  ],
+  "status_refresh": {
+    "active": "30m",
+    "under_option": "2h",
+    "suspected_removed": "30m",
+    "unavailable": "24h",
+    "removed": "168h",
+    "unknown": "1h"
+  }
+}

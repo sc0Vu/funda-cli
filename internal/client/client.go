@@ -13,6 +13,7 @@ import (
 
 	"github.com/North-web-dev/impersonate-http"
 	"github.com/klauspost/compress/zstd"
+	"github.com/sc0vu/funda-cli/internal/logging"
 )
 
 type HTTPStatusError struct {
@@ -54,11 +55,15 @@ func (c *Client) Get(ctx context.Context, uri string, headers http.Header) ([]by
 		}
 	}
 
+	log := logging.From(ctx)
+	started := time.Now()
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
+		log.Debug("http request failed", "method", req.Method, "url", uri, "duration", time.Since(started).Round(time.Millisecond).String(), "err", err)
 		return nil, err
 	}
 	defer resp.Body.Close()
+	log.Debug("http request", "method", req.Method, "url", uri, "status", resp.StatusCode, "duration", time.Since(started).Round(time.Millisecond).String())
 	if resp.StatusCode != http.StatusOK {
 		return nil, &HTTPStatusError{Code: resp.StatusCode, Status: resp.Status}
 	}

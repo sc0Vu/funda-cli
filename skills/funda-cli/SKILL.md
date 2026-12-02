@@ -1,0 +1,113 @@
+---
+name: funda-cli
+description: Search Dutch rental and sale listings (Funda, MVGM) with the funda CLI - discover, fetch details, filter by city, postcode area or range, price, size and bedrooms, read results as JSON, and set up alert watches. Use when the user asks to find, compare, monitor or get alerts for housing in the Netherlands.
+---
+
+# funda-cli
+
+`funda` keeps a local SQLite database of Dutch housing listings. Searching is
+offline and fast; only `sync`, `enrich`, `fetch`, `check` and `watch` contact
+listing sites.
+
+## Setup
+
+Check for the binary with `funda version`. If it is missing, download the
+archive for the platform from the latest release and put `funda` on `PATH`:
+
+```sh
+# os: linux | darwin | windows (.zip)   arch: amd64 | arm64
+curl -fsSLO https://github.com/sc0Vu/funda-cli/releases/latest/download/funda_linux_amd64.tar.gz
+tar -xzf funda_linux_amd64.tar.gz && install funda_linux_amd64/funda ~/.local/bin/funda
+```
+
+Or build from source with Go 1.25+: `go install github.com/sc0vu/funda-cli/cmd/funda@latest`.
+
+The database is `./funda.db` unless `FUNDA_DB` is set. Use one fixed path,
+e.g. `export FUNDA_DB=~/.local/share/funda/funda.db`, so data persists between
+sessions.
+
+## Data pipeline
+
+1. `funda sync --category rent|buy|newbuild` - discover all Funda listings of
+   that category nationwide (references only: id, URL, city).
+   `funda sync --source mvgm --city utrecht` - MVGM rentals for one city.
+2. `funda enrich --city CITY --category rent --limit 25` (add
+   `--source mvgm` for MVGM) - fetch details (price, area, bedrooms, energy
+   label, postcode, coordinates) for listings that have none.
+3. `funda search ... --json` - query locally.
+
+Price, area, bedrooms and postcode filters only match listings with fetched
+details. If a search returns `[]`, check `funda search --city CITY --unfetched
+--limit 5` and enrich more before concluding nothing exists.
+
+## Searching
+
+```sh
+funda search --city amstelveen --category rent --max-price 1800 --min-area 50 --fetched --json
+funda search --postcode 1181-1189,1111-1113,1115 --category rent --json
+funda view --json <listing-id>          # one listing, plus MVGM rental conditions
+```
+
+Flags: `--source all|funda|mvgm`, `--city`, `--postcode`, `--category
+rent|buy|newbuild|all`, `--max-price`, `--min-area`, `--fetched`,
+`--unfetched`, `--limit` (default 50), `--income`/`--savings` (MVGM income
+eligibility estimate), `--url`, `--json`.
+
+`--postcode` takes comma-separated areas. Each is a prefix (`35`, `3511`,
+`3511A`, `3511 AB`) or an inclusive range of the same form (`1181-1189`,
+`3511AA-3511KZ`).
+
+JSON fields per listing: `source`, `id`, `url`, `transaction_type` (`rent`,
+`buy`, `newbuild`), `city`, `address`,
+`postal_code` (`3511AB`, empty if unknown), `price` (euros; monthly for
+rent), `living_area` (m²), `bedrooms`, `rooms`, `energy_label`, `latitude`,
+`longitude`, `status`, `fetched_at`, `has_details`; with `--income`:
+`required_income`, `eligibility`.
+
+City is the place on the listing, often a suburb: postcodes 1181-1189 are
+`amstelveen`, not `amsterdam`. Combine `--postcode` without `--city` when
+unsure.
+
+## Alerts
+
+Watches live in a JSON or YAML config (`.yaml`/`.yml`):
+
+```yaml
+providers:
+  tg: {type: telegram, token_env: TELEGRAM_BOT_TOKEN, chat_id_env: TELEGRAM_CHAT_ID}
+watches:
+  - name: amstelveen-rent
+    source: funda                 # or mvgm (rent only)
+    cities: [amstelveen, diemen]  # at least one city
+    category: rent
+    postcodes: ["1181-1189", "1111-1113"]
+    max_price: 1800
+    min_area: 50
+    min_bedrooms: 1
+    notify: [tg]
+```
+
+Providers: `telegram`, `webhook` (`url_env`, HTTPS only), `smtp` (`host`,
+`port` 465 or 587, `username_env`, `password_env`, `from`, `to`). Secrets are
+environment variables; never write them into the file.
+
+```sh
+funda watch list --config monitor.yaml                 # validate and show
+funda check --config monitor.yaml --no-notify          # one cycle, no alerts
+funda check --config monitor.yaml                      # one cycle with alerts
+```
+
+## Rules for agents
+
+- Search the local database first. Run `sync`/`enrich` only when data is
+  missing or stale, keep `--limit` small (25-50), and do not loop them: the
+  sources rate-limit and their terms apply. Personal research use only.
+- `funda check` without `--no-notify` sends real messages; ask the user
+  first. `funda watch` runs forever; start it only in the background or as a
+  service when the user asks.
+- `funda game ...` is interactive; do not run it.
+- Errors go to stderr as `error: ...` with exit code 1. Logs also go to
+  stderr; add `--log-level debug` before the command (e.g. `funda --log-level
+  debug enrich ...`) to see HTTP status codes when diagnosing failures, and
+  `--log-level warn` to quiet routine output.
+- Report prices with their period (per month for rent) and link `url`.

@@ -7,6 +7,8 @@ services:
       FUNDA_DB: /data/funda.db
       FUNDA_HEALTH_FILE: /data/last-successful-check
       TZ: Europe/Amsterdam
+      FUNDA_LOG_LEVEL: ${FUNDA_LOG_LEVEL:-info}
+      FUNDA_LOG_FORMAT: ${FUNDA_LOG_FORMAT:-text}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       SMTP_USERNAME: ${SMTP_USERNAME:-}
@@ -15,5 +17,7 @@ services:
     volumes:
       - ./data:/data
       - ./monitor.json:/config/monitor.json:ro
+      # YAML config instead: replace the line above with
+      # - ./monitor.yaml:/config/monitor.yaml:ro
     # No HTTP ports are needed for the Oracle VM deployment.
     # Docker healthcheck is defined in Dockerfile.

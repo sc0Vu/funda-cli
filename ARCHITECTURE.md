@@ -1,0 +1,113 @@
+# Architecture
+
+funda-cli is a single Go binary (`cmd/funda`) that keeps a local SQLite
+database of Dutch housing listings, lets you search it offline, and can run as
+a monitor that sends alerts. Everything is pure Go (`CGO_ENABLED=0`), so it
+cross-compiles to Linux, macOS and Windows and to WebAssembly for the site demo.
+
+## Data flow
+
+```
+ discovery            enrichment              local use
+ ---------            ----------              ---------
+ Funda sitemap  ─┐                        ┌─> search / view / map
+ (per category)  ├─> listing_refs ─> fetch ─> listings ─┼─> game guess / hunter
+ MVGM pages     ─┘   (id, url, city,   details  (price, area,  └─> check / watch ─> notify
+ (per city)          category, lastmod)          postcode, ...)        (telegram, webhook, smtp)
+```
+
+1. **Discovery** (`funda sync`). `internal/sitemap` reads the Funda sitemap
+   index for a category (rent, buy, newbuild) across the whole country; the
+   city comes from the listing URL. `internal/mvgm` scrapes MVGM search pages
+   for one city. Both produce `model.ListingRef` rows in `listing_refs`.
+2. **Enrichment** (`funda enrich`, `funda fetch`). `internal/enrich` calls the
+   Funda listing-detail JSON API; `internal/mvgm` parses MVGM detail HTML (plus
+   rental conditions into `rental_details`). Both produce `model.Listing`
+   rows in `listings`. Details such as price, area and postcode only exist
+   after this step.
+3. **Local use**. `search`, `view`, `map` and the games read SQLite only.
+   `map`/`view --map` render OpenStreetMap data from Overpass
+   (`internal/termmap`).
+4. **Monitoring** (`funda check`, `funda watch`). See below.
+
+All HTTP to listing sources goes through `internal/client`, which wraps
+`impersonate-http` to send browser-like TLS/HTTP requests.
+
+## Packages
+
+| Path | Role |
+|---|---|
+| `cmd/funda` | CLI entry point, `version`, `health` subcommand and optional HTTP health server. |
+| `cmd/funda-wasm` | WebAssembly entry point; exposes `fundaExec` to `site/demo.js`. |
+| `internal/app` | Command parsing and orchestration for every subcommand, including the monitor cycle (`monitor.go`) and games (`game.go`). |
+| `internal/model` | Shared types (`Listing`, `ListingRef`, `RentalDetails`), Funda JSON response parsing, postcode parsing/matching. No internal imports. |
+| `internal/store` | SQLite access (`modernc.org/sqlite`): schema, additive migrations, search, lifecycle, notification jobs, check lock. |
+| `internal/sitemap` | Funda sitemap discovery. |
+| `internal/enrich` | Funda listing-detail fetch. |
+| `internal/mvgm` | MVGM discovery and detail parsing. |
+| `internal/client` | Browser-impersonating HTTP client. |
+| `internal/alert` | Pure alert-message formatter shared by the monitor and the browser demo (`notify` command). |
+| `internal/logging` | Logger setup (`log/slog`, text or JSON, level from `--log-level`/`FUNDA_LOG_LEVEL`), a `Logger` interface, and context helpers `WithLogger`/`From`. |
+| `internal/monitor` | Monitor config loading/validation (JSON or YAML) and notification providers. |
+| `internal/game`, `internal/gameimage` | Offline price-guessing and House Hunter games, saves, history, optional photos. |
+| `internal/termmap` | Terminal map rendering from Overpass data. |
+| `internal/webdemo` | Offline command interpreter over fictional data for the browser demo (`search`, `show`, `guess`, `notify`). Must not import `store`, `client` or `app`. |
+| `site/` | Static GitHub Pages site and browser terminal demo. |
+
+## Database
+
+One SQLite file (`FUNDA_DB`, default `./funda.db`), WAL mode. Schema is created
+and migrated in `store.Open`; migrations are **additive only** (new tables,
+`ALTER TABLE ... ADD COLUMN`) so existing data survives upgrades.
+
+| Table | Contents |
+|---|---|
+| `listing_refs` | Discovered listings. Primary key `(source, id)`. |
+| `listings` | Fetched details, including `postal_code` (normalized, e.g. `3511AB`) and `enriched_lastmod`. |
+| `rental_details` | MVGM rent conditions, income rule, drawings. |
+| `listing_lifecycle` | Availability status, next check time, generation for reopened listings. See `LISTING_LIFECYCLE.md`. |
+| `notification_jobs`, `notification_events`, `notification_deliveries` | Alert queue and delivery history (older tables kept for compatibility). |
+| `watch_baseline_refs`, `monitor_watches` | Which listings existed before a watch's first run. |
+| `price_drop_events` | Recorded price drops. |
+| `monitor_check_lock` | Single-row lease so only one `check` runs at a time. |
+
+## Monitor cycle
+
+`checkCycle` in `internal/app/monitor.go`, run once by `check` and on an
+interval by `watch`:
+
+1. Take the check lock.
+2. For watches not yet initialized, baseline the listings already known in
+   their cities (unless `notify_existing`).
+3. Discover: Funda sitemap once per category; MVGM once per city.
+4. Refresh: for each watch city, fetch up to `enrich_limit` missing, stale or
+   due listings; update lifecycle status and price-drop events.
+5. Match: search each watch city with the watch filters (price, area,
+   bedrooms, postcodes), skip inactive and baseline listings, queue one job per
+   provider and event (`new_match`, `reopened`, `price_drop`), then claim and
+   send.
+6. Write the heartbeat file (`FUNDA_HEALTH_FILE`) used by `funda health`.
+
+A watch needs at least one city because discovery and refresh are per city and
+postcodes are only known after enrichment. Postcode areas filter inside those
+cities.
+
+## Configuration
+
+`internal/monitor.Load` reads JSON, or YAML when the file ends in `.yaml` or
+`.yml` (converted to JSON, so the `json` struct tags are the single source of
+field names). Credentials are referenced by environment variable name, never
+stored in the file.
+
+## Builds and releases
+
+- `make build`, `make test`, `make lint`, `make wasm`.
+- CI (`.github/workflows/ci.yml`): gofmt check, vet, race tests, wasm build,
+  Linux cross-builds, Docker image build.
+- Release (`.github/workflows/release.yml`): on a published GitHub release,
+  run tests, then `scripts/package-release.sh` builds stripped binaries for
+  linux/darwin/windows × amd64/arm64, packs `funda_<os>_<arch>.tar.gz`
+  (`.zip` on Windows; no version in the name, so `releases/latest/download`
+  links stay stable),
+  writes `checksums.txt`, and uploads them to the release.
+- Docker (`Dockerfile`, `compose.yaml`): runs `funda watch` as a non-root user.

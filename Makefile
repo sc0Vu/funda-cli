@@ -6,6 +6,11 @@ build:
 test:
 	go test ./...
 
+# Build release archives locally into dist/ (CI does this on release publish).
+.PHONY: release
+release:
+	scripts/package-release.sh $${VERSION:-dev} dist
+
 .PHONY: wasm
 wasm:
 	GOOS=js GOARCH=wasm go build -o site/funda.wasm ./cmd/funda-wasm

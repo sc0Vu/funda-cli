@@ -3,6 +3,7 @@ package monitor
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -28,5 +29,132 @@ func TestLoadRejectsUnknownProvider(t *testing.T) {
 	}
 	if _, err := Load(p); err == nil {
 		t.Fatal("expected validation error")
+	}
+}
+
+func TestLoadNormalizesPostcodes(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "monitor.json")
+	data := `{"providers":{"tg":{"type":"telegram"}},"watches":[{"name":"one","source":"funda","city":"utrecht","category":"buy","postcodes":["3511 ab","3584","1181 - 1189"],"notify":["tg"]}]}`
+	if err := os.WriteFile(p, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Watches[0].Postcodes; len(got) != 3 || got[0] != "3511AB" || got[1] != "3584" || got[2] != "1181-1189" {
+		t.Fatalf("unexpected postcodes: %v", got)
+	}
+}
+
+func TestLoadRejectsInvalidPostcode(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "monitor.json")
+	data := `{"providers":{"tg":{"type":"telegram"}},"watches":[{"name":"one","source":"funda","city":"utrecht","category":"buy","postcodes":["utrecht"],"notify":["tg"]}]}`
+	if err := os.WriteFile(p, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(p); err == nil {
+		t.Fatal("expected invalid postcode error")
+	}
+}
+
+func TestLoadMergesCities(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "monitor.json")
+	data := `{"providers":{"tg":{"type":"telegram"}},"watches":[{"name":"one","source":"funda","city":"Utrecht","cities":["amstelveen"," utrecht ","Diemen"],"category":"rent","notify":["tg"]}]}`
+	if err := os.WriteFile(p, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Watches[0].Cities; strings.Join(got, ",") != "utrecht,amstelveen,diemen" {
+		t.Fatalf("unexpected cities: %v", got)
+	}
+}
+
+func TestLoadRequiresCity(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "monitor.json")
+	data := `{"providers":{"tg":{"type":"telegram"}},"watches":[{"name":"one","source":"funda","category":"rent","postcodes":["3511"],"notify":["tg"]}]}`
+	if err := os.WriteFile(p, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(p); err == nil {
+		t.Fatal("expected missing city error")
+	}
+}
+
+func TestLoadYAML(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "monitor.yaml")
+	data := `interval: 15m
+providers:
+  tg:
+    type: telegram
+    token_env: TELEGRAM_BOT_TOKEN
+    chat_id_env: TELEGRAM_CHAT_ID
+watches:
+  - name: amsterdam-area
+    source: funda
+    cities: [amstelveen, diemen, weesp]
+    category: rent
+    max_price: 2000
+    postcodes:
+      - "1181-1189"
+      - 1111-1113
+      - 1115
+      - "1381-1384"
+    notify: [tg]
+`
+	if err := os.WriteFile(p, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := c.Watches[0]
+	if c.Interval != "15m" || c.Providers["tg"].TokenEnv != "TELEGRAM_BOT_TOKEN" || w.MaxPrice != 2000 {
+		t.Fatalf("unexpected config: %+v", c)
+	}
+	if strings.Join(w.Cities, ",") != "amstelveen,diemen,weesp" {
+		t.Fatalf("cities: %v", w.Cities)
+	}
+	if strings.Join(w.Postcodes, ",") != "1181-1189,1111-1113,1115,1381-1384" {
+		t.Fatalf("postcodes: %v", w.Postcodes)
+	}
+}
+
+func TestLoadYAMLSyntaxError(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "monitor.yml")
+	if err := os.WriteFile(p, []byte("watches: [\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(p); err == nil {
+		t.Fatal("expected YAML parse error")
+	}
+}
+
+func TestDefaultPath(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("FUNDA_CONFIG", "")
+	if got := DefaultPath(); got != "monitor.json" {
+		t.Fatalf("empty dir: %q", got)
+	}
+	if err := os.WriteFile("monitor.yml", []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := DefaultPath(); got != "monitor.yml" {
+		t.Fatalf("yml: %q", got)
+	}
+	if err := os.WriteFile("monitor.json", []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := DefaultPath(); got != "monitor.json" {
+		t.Fatalf("json first: %q", got)
+	}
+	t.Setenv("FUNDA_CONFIG", "/etc/funda/alerts.yaml")
+	if got := DefaultPath(); got != "/etc/funda/alerts.yaml" {
+		t.Fatalf("env: %q", got)
 	}
 }

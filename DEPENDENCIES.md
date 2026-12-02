@@ -6,6 +6,7 @@ The following packages are imported directly and therefore belong in the direct 
 - `github.com/klauspost/compress` (`internal/client/client.go`, Zstandard)
 - `github.com/mattn/go-isatty` (`internal/app/game.go`)
 - `modernc.org/sqlite` (`internal/store/sqlite.go`)
+- `sigs.k8s.io/yaml` (`internal/monitor/config.go`, YAML monitor config)
 
 Other modules remain marked indirect because they can be required transitively. Do not delete an indirect dependency just because it does not appear in the project's own imports.
 

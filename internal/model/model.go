@@ -25,6 +25,7 @@ type Listing struct {
 	TransactionType string  `json:"transaction_type"`
 	City            string  `json:"city"`
 	Address         string  `json:"address"`
+	PostalCode      string  `json:"postal_code"`
 	Price           float64 `json:"price"`
 	LivingArea      float64 `json:"living_area"`
 	Bedrooms        int     `json:"bedrooms"`
@@ -196,6 +197,7 @@ func (r *FundaListingResponse) ToListing() Listing {
 		TransactionType: normalizeTransactionType(r.OfferingType),
 		City:            r.AddressDetails.City,
 		Address:         r.AddressDetails.Title,
+		PostalCode:      r.postalCode(),
 		Price:           r.price(),
 		LivingArea:      r.livingArea(),
 		Bedrooms:        parseInt(r.FastView.NumberOfBedrooms),
@@ -206,6 +208,13 @@ func (r *FundaListingResponse) ToListing() Listing {
 		Status:          normalizeStatus(r.status(), r.OfferingType),
 		FetchedAt:       time.Now().UTC().Format(time.RFC3339),
 	}
+}
+
+func (r *FundaListingResponse) postalCode() string {
+	if v := NormalizePostcode(r.AddressDetails.PostCode); v != "" {
+		return v
+	}
+	return NormalizePostcode(r.Advertising.TargetingOptions.PostCode)
 }
 
 func (r *FundaListingResponse) listingURL() string {

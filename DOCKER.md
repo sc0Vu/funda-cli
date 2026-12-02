@@ -15,6 +15,9 @@ TELEGRAM_CHAT_ID=replace-me
 SMTP_USERNAME=
 SMTP_PASSWORD=
 FUNDA_WEBHOOK_URL=
+# Optional: debug | info | warn | error, and text | json
+FUNDA_LOG_LEVEL=info
+FUNDA_LOG_FORMAT=text
 ENV
 docker compose up -d --build
 docker compose logs -f funda
@@ -30,12 +33,12 @@ To migrate an existing local database, stop other funda processes and copy `fund
 ## Useful commands
 
 ```sh
-docker compose exec funda funda watch list --config /config/monitor.json
-docker compose exec funda funda notify test --config /config/monitor.json --provider telegram_personal
+docker compose exec funda funda watch list
+docker compose exec funda funda notify test --provider telegram_personal
 docker compose down  # data remains on host
 ```
 
-The runtime image uses a non-root user. On Linux, if `./data` permissions prevent writes, set ownership or use a suitable bind-mount user mapping. Configuration is read from `./monitor.json`; restart the container after edits. Avoid committing `.env` or your database.
+The runtime image uses a non-root user. On Linux, if `./data` permissions prevent writes, set ownership or use a suitable bind-mount user mapping. Configuration is read from `./monitor.json`, mounted at `/config/monitor.json`. To use YAML, copy `examples/monitor.yaml` to `./monitor.yaml` and change the volume in `compose.yaml` to `./monitor.yaml:/config/monitor.yaml:ro`; the container picks up `monitor.json`, `monitor.yaml` or `monitor.yml` from `/config` (in that order), or the path in `FUNDA_CONFIG`. Restart the container after edits. Avoid committing `.env` or your database.
 
 Build requires network access to fetch Go modules and a Go 1.25 builder image. The default runtime image is Alpine; the executable is built with CGO disabled. Validate your platform's HTTP impersonation behavior and integration tests before production deployment.
 

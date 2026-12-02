@@ -10,6 +10,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/sc0vu/funda-cli/internal/logging"
 	_ "modernc.org/sqlite"
 )
 
@@ -59,7 +60,7 @@ func startHealthServer(ctx context.Context, dbPath string) error {
 	go func() {
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			// A listener failure is fatal to the process: an unhealthy watch must not stay running.
-			_, _ = os.Stderr.WriteString("health server: " + err.Error() + "\n")
+			logging.From(ctx).Error("health server stopped", "err", err)
 			os.Exit(1)
 		}
 	}()

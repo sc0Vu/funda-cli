@@ -13,34 +13,21 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sc0vu/funda-cli/internal/alert"
 	"github.com/sc0vu/funda-cli/internal/enrich"
+	"github.com/sc0vu/funda-cli/internal/logging"
 	"github.com/sc0vu/funda-cli/internal/model"
 	"github.com/sc0vu/funda-cli/internal/monitor"
 	"github.com/sc0vu/funda-cli/internal/mvgm"
 	"github.com/sc0vu/funda-cli/internal/store"
 )
 
-func formatListingMessage(watchName, eventType string, l model.Listing, d *model.RentalDetails) string {
-	message := fmt.Sprintf("🏠 %s (%s): %s\n%s\n€%.0f · %.0f m² · %d bedrooms\n", watchName, eventType, l.Address, l.City, l.Price, l.LivingArea, l.Bedrooms)
-	if d != nil && l.Source == "mvgm" {
-		if d.HasDrawing {
-			message += "📐 Drawing: yes\n"
-			if len(d.DrawingURLs) > 0 {
-				message += "📐 " + d.DrawingURLs[0] + "\n"
-			}
-		} else {
-			message += "📐 Drawing: no\n"
-		}
-	}
-	return message + l.URL
-}
-
 func runNotify(ctx context.Context, args []string) error {
 	if len(args) == 0 || args[0] != "test" {
 		return fmt.Errorf("usage: funda notify test --config monitor.json --provider NAME")
 	}
 	fs := flag.NewFlagSet("notify test", flag.ContinueOnError)
-	path := fs.String("config", "monitor.json", "monitor config path")
+	path := fs.String("config", monitor.DefaultPath(), "monitor config path (JSON or YAML; default $FUNDA_CONFIG or ./monitor.{json,yaml,yml})")
 	name := fs.String("provider", "", "provider name")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
@@ -57,7 +44,7 @@ func runNotify(ctx context.Context, args []string) error {
 }
 func runMonitor(ctx context.Context, s *store.Store, command string, args []string) error {
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
-	path := fs.String("config", "monitor.json", "monitor config path")
+	path := fs.String("config", monitor.DefaultPath(), "monitor config path (JSON or YAML; default $FUNDA_CONFIG or ./monitor.{json,yaml,yml})")
 	noNotify := fs.Bool("no-notify", false, "fetch and enrich without sending alerts")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -78,24 +65,29 @@ func runMonitor(ctx context.Context, s *store.Store, command string, args []stri
 	if command == "check" {
 		return run()
 	}
+	log := logging.From(ctx)
 	interval, _ := time.ParseDuration(c.Interval)
+	log.Info("watch started", "config", *path, "interval", interval.String(), "watches", len(c.Watches))
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "check:", err)
+		log.Error("check failed", "err", err)
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
+			log.Info("watch stopped")
 			return nil
 		case <-ticker.C:
 			if err := run(); err != nil {
-				fmt.Fprintln(os.Stderr, "check:", err)
+				log.Error("check failed", "err", err)
 			}
 		}
 	}
 }
 func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify bool) error {
+	log := logging.From(ctx)
+	started := time.Now()
 	owner := strconv.FormatInt(time.Now().UnixNano(), 10) + "-" + strconv.Itoa(os.Getpid())
 	locked, lockErr := s.AcquireCheckLock(ctx, owner, 2*time.Hour)
 	if lockErr != nil {
@@ -105,6 +97,7 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 		return fmt.Errorf("another funda check is already running")
 	}
 	defer s.ReleaseCheckLock(context.Background(), owner)
+	log.Info("check started", "watches", len(c.Watches), "notify", !noNotify)
 	// Capture existing references before sync, so the initial scan can still
 	// alert on genuinely newly discovered references.
 	initializedAtStart := map[string]bool{}
@@ -115,125 +108,143 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 		}
 		initializedAtStart[w.Name] = initialized
 		if !initialized && !c.NotifyExisting {
-			if err := s.BaselineKnownRefs(ctx, w.Name, w.Source, w.City, w.Category); err != nil {
-				return err
+			log.Info("baselining existing listings for new watch", "watch", w.Name)
+			for _, city := range w.Cities {
+				if err := s.BaselineKnownRefs(ctx, w.Name, w.Source, city, w.Category); err != nil {
+					return err
+				}
 			}
 		}
 	}
 	refresh, _ := time.ParseDuration(c.RefreshAfter)
 	cutoff := time.Now().Add(-refresh)
 	// Each source/city/category is discovered once, regardless of watch count.
+	// The Funda sitemap covers all cities, so it is synced once per category.
 	discovered := map[string]bool{}
 	for _, w := range c.Watches {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		key := w.Source + "|" + strings.ToLower(w.City) + "|" + w.Category
-		if discovered[key] {
-			continue
-		}
-		discovered[key] = true
-		if w.City == "" {
-			return fmt.Errorf("watch %s: city is required", w.Name)
-		}
-		var err error
-		if w.Source == "mvgm" {
-			err = runSync(ctx, s, []string{"--source", "mvgm", "--city", w.City})
-		} else {
-			err = runSync(ctx, s, []string{"--source", "funda", "--category", w.Category})
-		}
-		if err != nil {
-			return fmt.Errorf("sync %s: %w", key, err)
+		for _, city := range w.Cities {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			key := w.Source + "|" + city + "|" + w.Category
+			if w.Source != "mvgm" {
+				key = w.Source + "|" + w.Category
+			}
+			if discovered[key] {
+				continue
+			}
+			discovered[key] = true
+			n, err := syncSource(ctx, s, w.Source, city, w.Category, defaultIndex, "chrome", 30*time.Second)
+			if err != nil {
+				return fmt.Errorf("sync %s: %w", key, err)
+			}
+			log.Debug("synced listing references", "source", w.Source, "city", city, "category", w.Category, "refs", n)
 		}
 	}
 	// Refresh new and stale listings before evaluating any watch.
 	refreshed := map[string]bool{}
 	priceDrops := map[string]string{}
+	var candidates []model.ListingRef
 	for _, w := range c.Watches {
-		refs, err := s.RefreshCandidates(ctx, w.Source, w.City, w.Category, cutoff, c.EnrichLimit)
-		if err != nil {
-			return err
-		}
-		for _, r := range refs {
-			key := r.Source + "|" + r.ID
-			if refreshed[key] {
-				continue
-			}
-			refreshed[key] = true
-			var l model.Listing
-			if r.Source == "mvgm" {
-				var d model.RentalDetails
-				l, d, err = mvgm.Fetch(ctx, "chrome", 30*time.Second, r)
-				if err == nil {
-					err = s.UpsertListing(ctx, l)
-				}
-				if err == nil {
-					err = s.UpsertRentalDetails(ctx, d)
-				}
-			} else {
-				l, err = enrich.Fetch(ctx, "chrome", 30*time.Second, r.ID)
-				if err == nil {
-					l.Source = r.Source
-					l.ID = r.ID
-					if l.URL == "" {
-						l.URL = r.URL
-					}
-					if l.City == "" {
-						l.City = r.City
-					}
-					if l.TransactionType == "" {
-						l.TransactionType = r.TransactionType
-					}
-					err = s.UpsertListing(ctx, l)
-				}
-			}
-			if err == nil {
-				err = s.RecordFetchSuccess(ctx, r.Source, r.ID, l.Status, c.StatusRefresh.Interval)
-			}
-			if err == nil && l.Price > 0 {
-				k, pe := s.CurrentPriceEvent(ctx, r.Source, r.ID, l.Price)
-				if pe != nil {
-					return pe
-				}
-				if k != "" {
-					if pe = s.SavePriceDrop(ctx, r.Source, r.ID, k); pe != nil {
-						return pe
-					}
-					priceDrops[key] = k
-				}
-			}
-			if err == nil {
-				err = s.MarkEnrichedLastmod(ctx, r.Source, r.ID, r.LastMod)
-			}
+		for _, city := range w.Cities {
+			refs, err := s.RefreshCandidates(ctx, w.Source, city, w.Category, cutoff, c.EnrichLimit)
 			if err != nil {
-				var he *client.HTTPStatusError
-				code := 0
-				if errors.As(err, &he) {
-					code = he.Code
-				}
-				retry := c.StatusRefresh.Interval("unknown")
-				if code == http.StatusNotFound {
-					retry = c.StatusRefresh.Interval("suspected_removed")
-				}
-				if code == http.StatusGone {
-					retry = c.StatusRefresh.Interval("removed")
-				}
-				if code == http.StatusTooManyRequests {
-					retry = 2 * time.Hour
-				}
-				if recordErr := s.RecordFetchFailure(ctx, r.Source, r.ID, code, retry); recordErr != nil {
-					return recordErr
-				}
-				fmt.Fprintf(os.Stderr, "enrich %s/%s: %v\n", r.Source, r.ID, err)
+				return err
 			}
+			log.Debug("refresh candidates", "watch", w.Name, "city", city, "count", len(refs))
+			candidates = append(candidates, refs...)
 		}
 	}
+	fetchedOK, fetchFailed := 0, 0
+	for _, r := range candidates {
+		var err error
+		key := r.Source + "|" + r.ID
+		if refreshed[key] {
+			continue
+		}
+		refreshed[key] = true
+		var l model.Listing
+		if r.Source == "mvgm" {
+			var d model.RentalDetails
+			l, d, err = mvgm.Fetch(ctx, "chrome", 30*time.Second, r)
+			if err == nil {
+				err = s.UpsertListing(ctx, l)
+			}
+			if err == nil {
+				err = s.UpsertRentalDetails(ctx, d)
+			}
+		} else {
+			l, err = enrich.Fetch(ctx, "chrome", 30*time.Second, r.ID)
+			if err == nil {
+				l.Source = r.Source
+				l.ID = r.ID
+				if l.URL == "" {
+					l.URL = r.URL
+				}
+				if l.City == "" {
+					l.City = r.City
+				}
+				if l.TransactionType == "" {
+					l.TransactionType = r.TransactionType
+				}
+				err = s.UpsertListing(ctx, l)
+			}
+		}
+		if err == nil {
+			err = s.RecordFetchSuccess(ctx, r.Source, r.ID, l.Status, c.StatusRefresh.Interval)
+		}
+		if err == nil && l.Price > 0 {
+			k, pe := s.CurrentPriceEvent(ctx, r.Source, r.ID, l.Price)
+			if pe != nil {
+				return pe
+			}
+			if k != "" {
+				if pe = s.SavePriceDrop(ctx, r.Source, r.ID, k); pe != nil {
+					return pe
+				}
+				priceDrops[key] = k
+			}
+		}
+		if err == nil {
+			err = s.MarkEnrichedLastmod(ctx, r.Source, r.ID, r.LastMod)
+		}
+		if err != nil {
+			var he *client.HTTPStatusError
+			code := 0
+			if errors.As(err, &he) {
+				code = he.Code
+			}
+			retry := c.StatusRefresh.Interval("unknown")
+			if code == http.StatusNotFound {
+				retry = c.StatusRefresh.Interval("suspected_removed")
+			}
+			if code == http.StatusGone {
+				retry = c.StatusRefresh.Interval("removed")
+			}
+			if code == http.StatusTooManyRequests {
+				retry = 2 * time.Hour
+			}
+			if recordErr := s.RecordFetchFailure(ctx, r.Source, r.ID, code, retry); recordErr != nil {
+				return recordErr
+			}
+			fetchFailed++
+			log.Warn("listing fetch failed", "source", r.Source, "id", r.ID, "http_status", code, "retry_in", retry.String(), "err", err)
+			continue
+		}
+		fetchedOK++
+		log.Debug("listing refreshed", "source", r.Source, "id", r.ID, "city", r.City)
+	}
+	log.Info("listings refreshed", "fetched", fetchedOK, "failed", fetchFailed)
 	for _, w := range c.Watches {
 		initialized := initializedAtStart[w.Name]
 		// Query all matching listings; use fetched_at to exclude stale records.
-		listings, err := s.Search(ctx, store.SearchQuery{Source: w.Source, City: w.City, Category: w.Category, MaxPrice: w.MaxPrice, MinArea: w.MinArea, Fetched: true, Limit: 100000})
-		if err != nil {
-			return err
+		var listings []model.Listing
+		for _, city := range w.Cities {
+			found, err := s.Search(ctx, store.SearchQuery{Source: w.Source, City: city, Postcodes: w.Postcodes, Category: w.Category, MaxPrice: w.MaxPrice, MinArea: w.MinArea, Fetched: true, Limit: 100000})
+			if err != nil {
+				return err
+			}
+			listings = append(listings, found...)
 		}
 		matches := 0
 		for _, l := range listings {
@@ -292,18 +303,20 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 						continue
 					}
 					var details *model.RentalDetails
-						if l.Source == "mvgm" {
-							if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
-								details = &d
-							}
+					if l.Source == "mvgm" {
+						if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
+							details = &d
 						}
-						message := formatListingMessage(w.Name, eventType, l, details)
+					}
+					message := alert.Format(w.Name, eventType, eventKey, l, details)
 					sendErr := monitor.Send(ctx, c.Providers[name], message)
 					if err := s.CompleteJob(ctx, w.Name, l.Source, l.ID, name, generation, eventType, eventKey, sendErr); err != nil {
 						return err
 					}
 					if sendErr != nil {
-						fmt.Fprintf(os.Stderr, "notify %s/%s: %v\n", w.Name, name, sendErr)
+						log.Error("notification failed", "watch", w.Name, "provider", name, "event", eventType, "listing", l.Source+"/"+l.ID, "err", sendErr)
+					} else {
+						log.Info("notification sent", "watch", w.Name, "provider", name, "event", eventType, "listing", l.Source+"/"+l.ID)
 					}
 				}
 			}
@@ -313,14 +326,15 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 				return err
 			}
 		}
-		fmt.Printf("watch %s: %d fresh matches\n", w.Name, matches)
+		log.Info("watch checked", "watch", w.Name, "candidates", len(listings), "fresh_matches", matches)
 	}
+	log.Info("check finished", "duration", time.Since(started).Round(time.Millisecond).String())
 	return nil
 }
 
 func runWatchList(args []string) error {
 	fs := flag.NewFlagSet("watch list", flag.ContinueOnError)
-	path := fs.String("config", "monitor.json", "monitor config path")
+	path := fs.String("config", monitor.DefaultPath(), "monitor config path (JSON or YAML; default $FUNDA_CONFIG or ./monitor.{json,yaml,yml})")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -334,7 +348,10 @@ func runWatchList(args []string) error {
 		fmt.Println("No watch rules configured")
 	}
 	for _, w := range c.Watches {
-		fmt.Printf("\n%s\n  Source: %s | Category: %s | City: %s\n", w.Name, w.Source, w.Category, w.City)
+		fmt.Printf("\n%s\n  Source: %s | Category: %s | Cities: %s\n", w.Name, w.Source, w.Category, strings.Join(w.Cities, ", "))
+		if len(w.Postcodes) > 0 {
+			fmt.Printf("  Postcodes: %s\n", strings.Join(w.Postcodes, ", "))
+		}
 		fmt.Printf("  Max price: %.0f | Min area: %.0f m² | Min bedrooms: %d\n", w.MaxPrice, w.MinArea, w.MinBedrooms)
 		fmt.Printf("  Notify: %s\n", strings.Join(w.Notify, ", "))
 	}

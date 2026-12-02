@@ -32,7 +32,7 @@ func runGame(ctx context.Context, s *store.Store, args []string) error {
 	mode := fs.String("mode", "buy", "buy or rent")
 	city := fs.String("city", "", "city filter")
 	postcode := fs.String("postcode", "", "comma-separated postcode areas or ranges, e.g. 3511,3512AB,1181-1189")
-	source := fs.String("source", "all", "funda, mvgm or all")
+	source := fs.String("source", "all", sourceHelp(true))
 	rounds := fs.Int("rounds", 5, "maximum rounds")
 	seed := fs.Int64("seed", time.Now().UnixNano(), "repeatable game seed")
 	budget := fs.Int64("budget", 375000, "maximum buying budget in euros")

@@ -14,11 +14,10 @@ import (
 	"time"
 
 	"github.com/sc0vu/funda-cli/internal/alert"
-	"github.com/sc0vu/funda-cli/internal/enrich"
 	"github.com/sc0vu/funda-cli/internal/logging"
 	"github.com/sc0vu/funda-cli/internal/model"
 	"github.com/sc0vu/funda-cli/internal/monitor"
-	"github.com/sc0vu/funda-cli/internal/mvgm"
+	"github.com/sc0vu/funda-cli/internal/sources"
 	"github.com/sc0vu/funda-cli/internal/store"
 )
 
@@ -126,8 +125,12 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			src, err := sources.Get(w.Source)
+			if err != nil {
+				return err
+			}
 			key := w.Source + "|" + city + "|" + w.Category
-			if w.Source != "mvgm" {
+			if !src.CityScoped() {
 				key = w.Source + "|" + w.Category
 			}
 			if discovered[key] {
@@ -164,32 +167,7 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 		}
 		refreshed[key] = true
 		var l model.Listing
-		if r.Source == "mvgm" {
-			var d model.RentalDetails
-			l, d, err = mvgm.Fetch(ctx, "chrome", 30*time.Second, r)
-			if err == nil {
-				err = s.UpsertListing(ctx, l)
-			}
-			if err == nil {
-				err = s.UpsertRentalDetails(ctx, d)
-			}
-		} else {
-			l, err = enrich.Fetch(ctx, "chrome", 30*time.Second, r.ID)
-			if err == nil {
-				l.Source = r.Source
-				l.ID = r.ID
-				if l.URL == "" {
-					l.URL = r.URL
-				}
-				if l.City == "" {
-					l.City = r.City
-				}
-				if l.TransactionType == "" {
-					l.TransactionType = r.TransactionType
-				}
-				err = s.UpsertListing(ctx, l)
-			}
-		}
+		l, err = fetchAndStore(ctx, s, r, "chrome", 30*time.Second)
 		if err == nil {
 			err = s.RecordFetchSuccess(ctx, r.Source, r.ID, l.Status, c.StatusRefresh.Interval)
 		}
@@ -303,10 +281,8 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 						continue
 					}
 					var details *model.RentalDetails
-					if l.Source == "mvgm" {
-						if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
-							details = &d
-						}
+					if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
+						details = &d
 					}
 					message := alert.Format(w.Name, eventType, eventKey, l, details)
 					sendErr := monitor.Send(ctx, c.Providers[name], message)

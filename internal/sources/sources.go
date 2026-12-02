@@ -1,0 +1,141 @@
+// Package sources is the registry of listing sources. Each source discovers
+// listing references and fetches one listing's details; the CLI, enrichment
+// and the monitor go through this registry instead of switching on source
+// names. To add a source, implement Source in its own package-level adapter
+// here and add it to registry.
+package sources
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/sc0vu/funda-cli/internal/enrich"
+	"github.com/sc0vu/funda-cli/internal/model"
+	"github.com/sc0vu/funda-cli/internal/mvgm"
+	"github.com/sc0vu/funda-cli/internal/sitemap"
+)
+
+// FundaSitemapIndex is the default Funda sitemap index.
+const FundaSitemapIndex = "https://www.funda.nl/sitemap_index.xml"
+
+// Source is one listing site.
+type Source interface {
+	// Key is the stable lowercase name stored in every row, e.g. "funda".
+	Key() string
+	// Categories lists the supported transaction types: rent, buy, newbuild.
+	Categories() []string
+	// CityScoped reports whether discovery runs per city (true) or once per
+	// category for the whole country (false).
+	CityScoped() bool
+	// Sync discovers listing references. city is empty for nationwide
+	// sources; category is one of Categories() or "all".
+	Sync(ctx context.Context, profile string, timeout time.Duration, city, category string) ([]model.ListingRef, error)
+	// Fetch loads one listing's details. Details may be nil. Errors from
+	// HTTP must keep *client.HTTPStatusError reachable via errors.As.
+	Fetch(ctx context.Context, profile string, timeout time.Duration, ref model.ListingRef) (model.Listing, *model.RentalDetails, error)
+}
+
+var registry = map[string]Source{}
+
+func register(s Source) { registry[s.Key()] = s }
+
+func init() {
+	register(Funda{})
+	register(MVGM{})
+}
+
+// Get returns the source for key (case-insensitive).
+func Get(key string) (Source, error) {
+	if s, ok := registry[strings.ToLower(strings.TrimSpace(key))]; ok {
+		return s, nil
+	}
+	return nil, fmt.Errorf("unknown source %q (use %s)", key, strings.Join(Keys(), ", "))
+}
+
+// Keys returns all source keys, sorted, with funda first.
+func Keys() []string {
+	keys := make([]string, 0, len(registry))
+	for k := range registry {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i] == "funda" || keys[j] == "funda" {
+			return keys[i] == "funda"
+		}
+		return keys[i] < keys[j]
+	})
+	return keys
+}
+
+// Supports reports whether s handles category ("all" is always accepted).
+func Supports(s Source, category string) bool {
+	if category == "" || category == "all" {
+		return true
+	}
+	for _, c := range s.Categories() {
+		if c == category {
+			return true
+		}
+	}
+	return false
+}
+
+// Funda discovers listings from the Funda sitemap and fetches details from
+// the listing-detail API.
+type Funda struct {
+	// SitemapURL overrides FundaSitemapIndex (used by `sync --sitemap`).
+	SitemapURL string
+}
+
+func (Funda) Key() string          { return "funda" }
+func (Funda) Categories() []string { return []string{"rent", "buy", "newbuild"} }
+func (Funda) CityScoped() bool     { return false }
+
+func (f Funda) Sync(ctx context.Context, profile string, timeout time.Duration, _ string, category string) ([]model.ListingRef, error) {
+	u := f.SitemapURL
+	if u == "" {
+		u = FundaSitemapIndex
+	}
+	return sitemap.Fetch(ctx, profile, timeout, u, category)
+}
+
+func (Funda) Fetch(ctx context.Context, profile string, timeout time.Duration, ref model.ListingRef) (model.Listing, *model.RentalDetails, error) {
+	l, err := enrich.Fetch(ctx, profile, timeout, ref.ID)
+	if err != nil {
+		return l, nil, err
+	}
+	l.Source = ref.Source
+	l.ID = ref.ID
+	if l.URL == "" {
+		l.URL = ref.URL
+	}
+	if l.City == "" {
+		l.City = ref.City
+	}
+	if l.TransactionType == "" {
+		l.TransactionType = ref.TransactionType
+	}
+	return l, nil, nil
+}
+
+// MVGM scrapes ikwilhuren.nu (rent only, per city).
+type MVGM struct{}
+
+func (MVGM) Key() string          { return "mvgm" }
+func (MVGM) Categories() []string { return []string{"rent"} }
+func (MVGM) CityScoped() bool     { return true }
+
+func (MVGM) Sync(ctx context.Context, profile string, timeout time.Duration, city, _ string) ([]model.ListingRef, error) {
+	return mvgm.Sync(ctx, profile, timeout, city)
+}
+
+func (MVGM) Fetch(ctx context.Context, profile string, timeout time.Duration, ref model.ListingRef) (model.Listing, *model.RentalDetails, error) {
+	l, d, err := mvgm.Fetch(ctx, profile, timeout, ref)
+	if err != nil {
+		return l, nil, err
+	}
+	return l, &d, nil
+}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sc0vu/funda-cli/internal/model"
+	"github.com/sc0vu/funda-cli/internal/sources"
 	"sigs.k8s.io/yaml"
 )
 
@@ -197,14 +198,15 @@ func Load(path string) (Config, error) {
 			return c, fmt.Errorf("watch %s: city or cities is required", w.Name)
 		}
 		c.Watches[i].Cities = cities
-		if w.Source != "funda" && w.Source != "mvgm" {
-			return c, fmt.Errorf("watch %s: source must be funda or mvgm", w.Name)
+		src, err := sources.Get(w.Source)
+		if err != nil {
+			return c, fmt.Errorf("watch %s: %w", w.Name, err)
 		}
 		if w.Category != "rent" && w.Category != "buy" && w.Category != "newbuild" {
 			return c, fmt.Errorf("watch %s: category must be rent, buy or newbuild", w.Name)
 		}
-		if w.Source == "mvgm" && w.Category != "rent" {
-			return c, fmt.Errorf("watch %s: mvgm supports rent only", w.Name)
+		if !sources.Supports(src, w.Category) {
+			return c, fmt.Errorf("watch %s: %s supports %s only", w.Name, src.Key(), strings.Join(src.Categories(), ", "))
 		}
 		if w.MaxPrice < 0 || w.MinArea < 0 || w.MinBedrooms < 0 {
 			return c, fmt.Errorf("watch %s: negative filters", w.Name)

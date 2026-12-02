@@ -9,16 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sc0vu/funda-cli/internal/enrich"
 	"github.com/sc0vu/funda-cli/internal/logging"
 	"github.com/sc0vu/funda-cli/internal/model"
-	"github.com/sc0vu/funda-cli/internal/mvgm"
-	"github.com/sc0vu/funda-cli/internal/sitemap"
+	"github.com/sc0vu/funda-cli/internal/sources"
 	"github.com/sc0vu/funda-cli/internal/store"
 	"github.com/sc0vu/funda-cli/internal/termmap"
 )
 
-const defaultIndex = "https://www.funda.nl/sitemap_index.xml"
+const defaultIndex = sources.FundaSitemapIndex
 
 type App struct {
 	DBPath string
@@ -70,7 +68,7 @@ func (a App) Run(ctx context.Context, args []string) error {
 
 func runSync(ctx context.Context, s *store.Store, args []string) error {
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
-	source := fs.String("source", "funda", "funda or mvgm")
+	source := fs.String("source", "funda", sourceHelp(false))
 	city := fs.String("city", "utrecht", "city for source-specific sync, e.g. utrecht")
 	category := fs.String("category", "rent", "rent, buy, newbuild, or all")
 	url := fs.String("sitemap", defaultIndex, "Funda sitemap or sitemap-index URL")
@@ -89,35 +87,57 @@ func runSync(ctx context.Context, s *store.Store, args []string) error {
 }
 
 // syncSource discovers listing references and stores them. It returns the
-// number of references found.
+// number of references found. sitemapURL only applies to Funda.
 func syncSource(ctx context.Context, s *store.Store, source, city, category, sitemapURL, profile string, timeout time.Duration) (int, error) {
-	var refs []model.ListingRef
-	var err error
-	started := time.Now()
-	switch strings.ToLower(source) {
-	case "funda":
-		refs, err = sitemap.Fetch(ctx, profile, timeout, sitemapURL, normalizeCategory(category))
-	case "mvgm":
-		if normalizeCategory(category) != "rent" && normalizeCategory(category) != "all" {
-			return 0, fmt.Errorf("MVGM only supports rent listings")
-		}
-		refs, err = mvgm.Sync(ctx, profile, timeout, city)
-	default:
-		return 0, fmt.Errorf("unknown source %q (use funda or mvgm)", source)
+	src, err := sources.Get(source)
+	if err != nil {
+		return 0, err
 	}
+	if f, ok := src.(sources.Funda); ok && sitemapURL != "" {
+		f.SitemapURL = sitemapURL
+		src = f
+	}
+	category = normalizeCategory(category)
+	if !sources.Supports(src, category) {
+		return 0, fmt.Errorf("%s supports %s listings only", src.Key(), strings.Join(src.Categories(), ", "))
+	}
+	started := time.Now()
+	refs, err := src.Sync(ctx, profile, timeout, city, category)
 	if err != nil {
 		return 0, err
 	}
 	if err := s.UpsertRefs(ctx, refs); err != nil {
 		return 0, err
 	}
-	logging.From(ctx).Debug("sync finished", "source", strings.ToLower(source), "refs", len(refs), "duration", time.Since(started).Round(time.Millisecond).String())
+	logging.From(ctx).Debug("sync finished", "source", src.Key(), "city", city, "refs", len(refs), "duration", time.Since(started).Round(time.Millisecond).String())
 	return len(refs), nil
+}
+
+// fetchAndStore fetches one listing's details through its source and stores
+// them. The returned listing is what was stored.
+func fetchAndStore(ctx context.Context, s *store.Store, r model.ListingRef, profile string, timeout time.Duration) (model.Listing, error) {
+	src, err := sources.Get(r.Source)
+	if err != nil {
+		return model.Listing{}, err
+	}
+	l, d, err := src.Fetch(ctx, profile, timeout, r)
+	if err != nil {
+		return l, err
+	}
+	if err := s.UpsertListing(ctx, l); err != nil {
+		return l, fmt.Errorf("store listing: %w", err)
+	}
+	if d != nil {
+		if err := s.UpsertRentalDetails(ctx, *d); err != nil {
+			return l, fmt.Errorf("store rental details: %w", err)
+		}
+	}
+	return l, nil
 }
 
 func runEnrich(ctx context.Context, s *store.Store, args []string) error {
 	fs := flag.NewFlagSet("enrich", flag.ContinueOnError)
-	source := fs.String("source", "funda", "funda or mvgm")
+	source := fs.String("source", "funda", sourceHelp(false))
 	city := fs.String("city", "", "city slug/name, e.g. utrecht")
 	category := fs.String("category", "rent", "rent, buy, newbuild, or all")
 	limit := fs.Int("limit", 25, "maximum listing details to fetch")
@@ -125,6 +145,11 @@ func runEnrich(ctx context.Context, s *store.Store, args []string) error {
 	timeout := fs.Duration("timeout", 30*time.Second, "HTTP request timeout")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if strings.ToLower(*source) != "all" {
+		if _, err := sources.Get(*source); err != nil {
+			return err
+		}
 	}
 	refs, err := s.MissingDetails(ctx, strings.ToLower(*source), *city, normalizeCategory(*category), *limit)
 	if err != nil {
@@ -134,54 +159,9 @@ func runEnrich(ctx context.Context, s *store.Store, args []string) error {
 	log.Debug("enrich candidates", "source", strings.ToLower(*source), "city", *city, "count", len(refs))
 	ok := 0
 	for _, r := range refs {
-		if strings.ToLower(*source) == "mvgm" && r.Source != "mvgm" {
+		if _, err := fetchAndStore(ctx, s, r, *profile, *timeout); err != nil {
+			log.Warn("listing fetch failed", "source", r.Source, "id", r.ID, "err", err)
 			continue
-		}
-		if strings.ToLower(*source) == "funda" && r.Source != "funda" {
-			continue
-		}
-
-		switch strings.ToLower(*source) {
-		case "funda":
-			l, err := enrich.Fetch(ctx, *profile, *timeout, r.ID)
-			if err != nil {
-				log.Warn("listing fetch failed", "source", "funda", "id", r.ID, "err", err)
-				continue
-			}
-			l.Source = "funda"
-			l.ID = sitemap.ListingID(r.URL)
-			if l.ID == "" {
-				l.ID = r.ID
-			}
-			if l.URL == "" {
-				l.URL = r.URL
-			}
-			if l.City == "" {
-				l.City = r.City
-			}
-			if l.TransactionType == "" {
-				l.TransactionType = r.TransactionType
-			}
-			if err := s.UpsertListing(ctx, l); err != nil {
-				log.Error("listing store failed", "source", "funda", "id", r.ID, "err", err)
-				continue
-			}
-		case "mvgm":
-			l, d, err := mvgm.Fetch(ctx, *profile, *timeout, r)
-			if err != nil {
-				log.Warn("listing fetch failed", "source", "mvgm", "id", r.ID, "err", err)
-				continue
-			}
-			if err := s.UpsertListing(ctx, l); err != nil {
-				log.Error("listing store failed", "source", "mvgm", "id", r.ID, "err", err)
-				continue
-			}
-			if err := s.UpsertRentalDetails(ctx, d); err != nil {
-				log.Error("rental details store failed", "source", "mvgm", "id", r.ID, "err", err)
-				continue
-			}
-		default:
-			return fmt.Errorf("unknown source %q (use funda or mvgm)", *source)
 		}
 		ok++
 		fmt.Printf("enriched %s %s\n", r.ID, r.City)
@@ -192,7 +172,7 @@ func runEnrich(ctx context.Context, s *store.Store, args []string) error {
 
 func runSearch(ctx context.Context, s *store.Store, args []string) error {
 	fs := flag.NewFlagSet("search", flag.ContinueOnError)
-	source := fs.String("source", "all", "funda, mvgm, or all")
+	source := fs.String("source", "all", sourceHelp(true))
 	income := fs.Float64("income", 0, "gross annual household income for MVGM eligibility")
 	savings := fs.Float64("savings", 0, "own assets; MVGM allows 10% to be added to gross annual income")
 	city := fs.String("city", "", "city, e.g. utrecht")
@@ -244,7 +224,7 @@ func runSearch(ctx context.Context, s *store.Store, args []string) error {
 		for _, l := range items {
 			row := searchRow{Listing: l, HasDetails: l.HasDetails}
 			if showEligibility {
-				row.RequiredIncome, row.Eligibility = mvgmEligibility(ctx, s, l, qualifyingIncome)
+				row.RequiredIncome, row.Eligibility = rentalEligibility(ctx, s, l, qualifyingIncome)
 			}
 			rows = append(rows, row)
 		}
@@ -286,7 +266,7 @@ func runSearch(ctx context.Context, s *store.Store, args []string) error {
 
 		if showEligibility {
 			required := "-"
-			requiredIncome, eligibility := mvgmEligibility(ctx, s, l, qualifyingIncome)
+			requiredIncome, eligibility := rentalEligibility(ctx, s, l, qualifyingIncome)
 			if requiredIncome > 0 {
 				required = fmt.Sprintf("€%.0f", requiredIncome)
 				if eligibility == "eligible" {
@@ -323,10 +303,11 @@ type searchRow struct {
 	Eligibility    string  `json:"eligibility,omitempty"`
 }
 
-// mvgmEligibility estimates MVGM income eligibility. It returns the required
+// rentalEligibility estimates income eligibility from stored rental
+// conditions (MVGM and any source that records a required income). It returns the required
 // annual income (0 if unknown) and "eligible", "borderline", "below" or "n/a".
-func mvgmEligibility(ctx context.Context, s *store.Store, l model.Listing, qualifyingIncome float64) (float64, string) {
-	if l.Source != "mvgm" || !l.HasDetails {
+func rentalEligibility(ctx context.Context, s *store.Store, l model.Listing, qualifyingIncome float64) (float64, string) {
+	if !l.HasDetails {
 		return 0, "n/a"
 	}
 	d, err := s.RentalDetails(ctx, l.Source, l.ID)
@@ -352,14 +333,14 @@ func writeJSON(v any) error {
 
 func runView(ctx context.Context, s *store.Store, args []string) error {
 	fs := flag.NewFlagSet("view", flag.ContinueOnError)
-	source := fs.String("source", "all", "funda, mvgm, or all")
+	source := fs.String("source", "all", sourceHelp(true))
 	showMap := fs.Bool("map", false, "show an OpenStreetMap terminal map")
 	jsonOut := fs.Bool("json", false, "print the listing as JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return fmt.Errorf("usage: funda view [--source funda|mvgm] [--map] [--json] <listing-id>")
+		return fmt.Errorf("usage: funda view [--source NAME] [--map] [--json] <listing-id>")
 	}
 	id := fs.Arg(0)
 	items, err := s.Search(ctx, store.SearchQuery{ID: id, Source: strings.ToLower(*source), Limit: 2})
@@ -389,17 +370,15 @@ func runView(ctx context.Context, s *store.Store, args []string) error {
 			HasDetails    bool                 `json:"has_details"`
 			RentalDetails *model.RentalDetails `json:"rental_details,omitempty"`
 		}{Listing: l, HasDetails: l.HasDetails}
-		if l.Source == "mvgm" {
-			if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
-				out.RentalDetails = &d
-			}
+		if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
+			out.RentalDetails = &d
 		}
 		return writeJSON(out)
 	}
 	fmt.Printf("Source: %s\nID: %s\nAddress: %s\nPostcode: %s\nCity: %s\nType: %s\nPrice: %.0f\nArea: %.0f m²\nBedrooms: %d\nRooms: %d\nEnergy: %s\nStatus: %s\nURL: %s\nFetched: %s\n",
 		l.Source, l.ID, l.Address, model.FormatPostcode(l.PostalCode), l.City, l.TransactionType, l.Price, l.LivingArea,
 		l.Bedrooms, l.Rooms, l.EnergyLabel, l.Status, l.URL, l.FetchedAt)
-	if l.Source == "mvgm" {
+	{
 		if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
 			fmt.Printf("Service cost: €%.0f\nDeposit: €%.0f\nAvailable: %s\nIncome rule: %s\nRequired annual income: €%.0f\n", d.ServiceCost, d.Deposit, d.AvailableFrom, d.IncomeRule, d.RequiredIncome)
 			if d.HasDrawing {
@@ -422,7 +401,7 @@ func runView(ctx context.Context, s *store.Store, args []string) error {
 
 func runMap(ctx context.Context, s *store.Store, args []string) error {
 	fs := flag.NewFlagSet("map", flag.ContinueOnError)
-	source := fs.String("source", "all", "funda, mvgm, or all")
+	source := fs.String("source", "all", sourceHelp(true))
 	width := fs.Int("width", 90, "map width in terminal columns")
 	height := fs.Int("height", 26, "map height in terminal rows")
 	radius := fs.Float64("radius", 450, "map radius around the property in meters")
@@ -432,7 +411,7 @@ func runMap(ctx context.Context, s *store.Store, args []string) error {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return fmt.Errorf("usage: funda map [--source funda|mvgm] [--width 90] [--height 26] [--radius 450] [--buildings] [--no-color] <listing-id>")
+		return fmt.Errorf("usage: funda map [--source NAME] [--width 90] [--height 26] [--radius 450] [--buildings] [--no-color] <listing-id>")
 	}
 	id := fs.Arg(0)
 	items, err := s.Search(ctx, store.SearchQuery{ID: id, Source: strings.ToLower(*source), Limit: 2})
@@ -465,59 +444,38 @@ func runMap(ctx context.Context, s *store.Store, args []string) error {
 
 func runFetch(ctx context.Context, s *store.Store, args []string) error {
 	fs := flag.NewFlagSet("fetch", flag.ContinueOnError)
-	source := fs.String("source", "all", "funda, mvgm, or all")
+	source := fs.String("source", "funda", sourceHelp(false))
 	profile := fs.String("profile", "chrome", "Chrome, ChromeAndroid, Firefox, Safari, Edge, IOS")
 	timeout := fs.Duration("timeout", 30*time.Second, "HTTP request timeout")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return fmt.Errorf("usage: funda fetch [--source funda|mvgm] <listing-id>")
+		return fmt.Errorf("usage: funda fetch [--source NAME] <listing-id>")
 	}
 	id := fs.Arg(0)
-	r, err := s.GetRef(ctx, strings.ToLower(*source), id)
+	src, err := sources.Get(*source)
 	if err != nil {
 		return err
 	}
-	switch strings.ToLower(*source) {
-	case "funda":
-		l, err := enrich.Fetch(ctx, *profile, *timeout, r.ID)
-		if err != nil {
-			return err
-		}
-		l.Source = "funda"
-		l.ID = sitemap.ListingID(r.URL)
-		if l.ID == "" {
-			l.ID = r.ID
-		}
-		if l.URL == "" {
-			l.URL = r.URL
-		}
-		if l.City == "" {
-			l.City = r.City
-		}
-		if l.TransactionType == "" {
-			l.TransactionType = r.TransactionType
-		}
-		if err := s.UpsertListing(ctx, l); err != nil {
-			return err
-		}
-	case "mvgm":
-		l, d, err := mvgm.Fetch(ctx, *profile, *timeout, r)
-		if err != nil {
-			return err
-		}
-		if err := s.UpsertListing(ctx, l); err != nil {
-			return err
-		}
-		if err := s.UpsertRentalDetails(ctx, d); err != nil {
-			return err
-		}
-	default:
-		return fmt.Errorf("unknown source %q (use funda or mvgm)", *source)
+	r, err := s.GetRef(ctx, src.Key(), id)
+	if err != nil {
+		return err
+	}
+	if _, err := fetchAndStore(ctx, s, r, *profile, *timeout); err != nil {
+		return err
 	}
 	fmt.Printf("fetched %s from %s\n", id, strings.ToLower(*source))
 	return nil
+}
+
+// sourceHelp lists the registered sources for flag help.
+func sourceHelp(withAll bool) string {
+	keys := sources.Keys()
+	if withAll {
+		keys = append(keys, "all")
+	}
+	return strings.Join(keys, ", ")
 }
 
 func normalizeCategory(v string) string {
@@ -566,11 +524,11 @@ Commands:
   funda sync    --source mvgm --city utrecht
   funda enrich  --source funda --city utrecht --category rent --limit 25
   funda enrich  --source mvgm --city utrecht --limit 25
-  funda search  --source all|funda|mvgm  [--city utrecht] [--postcode 3511,3512AB] [--category rent] [--unfetched|--fetched] [--max-price 2000] [--min-area 50] [--json]
-  funda view    [--source funda|mvgm] [--map] [--json] <listing-id>
+  funda search  --source all|NAME  [--city utrecht] [--postcode 3511,3512AB] [--category rent] [--unfetched|--fetched] [--max-price 2000] [--min-area 50] [--json]
+  funda view    [--source NAME] [--map] [--json] <listing-id>
   funda version                        print the version
-  funda map     [--source funda|mvgm] [--width 90] [--height 26] [--radius 450] [--buildings] [--no-color] <listing-id>
-  funda fetch    [--source funda|mvgm] <listing-id> fetch a single listing for debuging purpose
+  funda map     [--source NAME] [--width 90] [--height 26] [--radius 450] [--buildings] [--no-color] <listing-id>
+  funda fetch    [--source NAME] <listing-id> fetch a single listing for debuging purpose
 
 Global options (before the command):
   --log-level debug|info|warn|error   log verbosity on stderr (default: info)

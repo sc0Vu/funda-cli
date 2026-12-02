@@ -60,7 +60,7 @@ func Format(watchName, eventType, eventKey string, l model.Listing, d *model.Ren
 			fmt.Fprintf(&b, "📉 Was %s, now %s\n", formatEuro(before), formatEuro(after))
 		}
 	}
-	if d != nil && l.Source == "mvgm" {
+	if d != nil {
 		if d.HasDrawing {
 			b.WriteString("📐 Drawing: yes\n")
 			if len(d.DrawingURLs) > 0 {

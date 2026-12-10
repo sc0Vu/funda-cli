@@ -89,16 +89,18 @@ func TestProfileDir(t *testing.T) {
 }
 
 func TestParseField(t *testing.T) {
-	f, err := ParseField(`{"host":"WWW.Funda.nl ","field":"income","value":"4500"}`)
+	f, err := ParseField(`{"kind":"field","host":"WWW.Funda.nl ","field":"income","value":"4500"}`)
 	if err != nil || f != (Field{Host: "www.funda.nl", Field: "income", Value: "4500"}) {
 		t.Fatalf("ParseField = %+v, %v", f, err)
 	}
 	for _, bad := range []string{
 		`not json`,
-		`{"host":"","field":"income","value":"1"}`,
-		`{"host":"a.nl","field":"","value":"1"}`,
-		`{"host":"a.nl","field":"` + strings.Repeat("x", 101) + `","value":"1"}`,
-		`{"host":"a.nl","field":"income","value":"` + strings.Repeat("x", 501) + `"}`,
+		`{"host":"a.nl","field":"income","value":"1"}`,
+		`{"kind":"form","host":"a.nl","field":"income","value":"1"}`,
+		`{"kind":"field","host":"","field":"income","value":"1"}`,
+		`{"kind":"field","host":"a.nl","field":"","value":"1"}`,
+		`{"kind":"field","host":"a.nl","field":"` + strings.Repeat("x", 101) + `","value":"1"}`,
+		`{"kind":"field","host":"a.nl","field":"income","value":"` + strings.Repeat("x", 501) + `"}`,
 	} {
 		if _, err := ParseField(bad); err == nil {
 			t.Errorf("ParseField(%.40q): expected error", bad)
@@ -132,5 +134,17 @@ func TestFieldsKeepsLastValueAndCaps(t *testing.T) {
 	c.Add(Field{Host: "a.nl", Field: "income", Value: "5000"})
 	if c.ByHost()["a.nl"]["income"] != "5000" {
 		t.Fatal("updating a held field must work at the cap")
+	}
+}
+
+func TestParseFormReport(t *testing.T) {
+	host, fields, ok := ParseFormReport(`{"kind":"form","host":"www.funda.nl","fields":"textarea||message|-|Wil je iets kwijt?|no-form"}`)
+	if !ok || host != "www.funda.nl" || !strings.Contains(fields, "Wil je iets kwijt?") {
+		t.Fatalf("ParseFormReport = %q, %q, %v", host, fields, ok)
+	}
+	for _, bad := range []string{`{"kind":"field","host":"a.nl","field":"x","value":"1"}`, `nope`, `{"kind":"form","fields":"` + strings.Repeat("x", 8001) + `"}`} {
+		if _, _, ok := ParseFormReport(bad); ok {
+			t.Errorf("ParseFormReport(%.40q) accepted", bad)
+		}
 	}
 }

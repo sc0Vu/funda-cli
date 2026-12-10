@@ -388,11 +388,15 @@ funda apply fields --clear [--host www.funda.nl]
 straight at the contact form (`makelaar-contact/?listingId=...`), on other
 sources at the listing page, where you open the contact form yourself. If
 the listing's details are missing or older than this feature, `apply`
-fetches them first. The window fills empty form fields: your message in the text box, and name, email and phone by field
+fetches them first. The window fills empty form fields, matched by field
+type, name, id and label, and fills them again if the page clears them
+while loading (fields you edited yourself are left alone): your message in the text box, and name, email and phone by field
 type and name. It never submits or clicks anything: check the form, complete
 any check the site shows, and send it yourself. Then answer `y` at the prompt
 to record the application. Watches do not alert again on listings you
-applied to.
+applied to. If a field is not filled, run
+`funda --log-level debug apply ...`: it lists the page's fields (type, name,
+id and label, never values) so a matching rule can be added.
 
 Other fields you fill in by hand (income, household size, move-in date,
 dropdowns, radio buttons) are remembered per site and field name once you

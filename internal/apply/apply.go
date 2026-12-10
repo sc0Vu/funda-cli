@@ -74,8 +74,8 @@ const (
 // by type, name, id, autocomplete and placeholder. Then fields saved for the
 // page's host (saved: host, then field name or id, then value) are restored,
 // including selects and radio buttons. It watches the page so a form that
-// opens later is filled too, fills each field at most once, and never
-// submits or clicks anything.
+// opens later is filled too, fills a field again when the page empties it
+// (unless the user edited it), and never submits or clicks anything.
 //
 // When the user changes a field by hand, the script reports it through
 // Binding (see ParseField); checkboxes, passwords, hidden, file and payment
@@ -102,33 +102,43 @@ func FillScript(p Profile, message string, saved map[string]map[string]string) (
 const fillScript = `(() => {
   const v = __VALUES__;
   const saved = (__SAVED__)[location.hostname] || {};
-  const done = new WeakSet();
+  const report = msg => { if (typeof __BINDING__ === 'function') __BINDING__(JSON.stringify(msg)); };
+  // Fields the user typed in or cleared: never touched again.
+  const userEdited = new WeakSet();
+  document.addEventListener('input', e => { if (e.isTrusted && e.target) userEdited.add(e.target); }, true);
   const proto = el => el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype
     : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
   const fire = el => {
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
   };
+  const usable = el => !el.disabled && !el.readOnly && !userEdited.has(el);
+  // Fills el when it is empty. Frameworks such as Vue can reset a field
+  // to their own empty state after it was filled, so an emptied field that
+  // the user did not edit is filled again on the next pass.
   const set = (el, val) => {
-    if (!val || done.has(el) || el.value || el.disabled || el.readOnly) return;
-    done.add(el);
+    if (!val || el.value || !usable(el)) return;
     Object.getOwnPropertyDescriptor(proto(el), 'value').set.call(el, val);
     fire(el);
   };
-  const key = el => [el.name, el.id, el.getAttribute('autocomplete'), el.placeholder].join(' ').toLowerCase();
+  const label = el => [...(el.labels || [])].map(l => l.textContent).join(' ') + ' ' + (el.getAttribute('aria-label') || '');
+  const key = el => [el.name, el.id, el.getAttribute('autocomplete'), el.placeholder, label(el)].join(' ').toLowerCase();
   const fieldKey = el => el.name || el.id || '';
+  const skipType = t => ['password', 'hidden', 'file', 'checkbox', 'submit', 'button', 'reset', 'image', 'search'].includes(t);
   const remembered = el => {
     if (el instanceof HTMLTextAreaElement) return false;
-    const t = (el.type || '').toLowerCase();
-    if (['password', 'hidden', 'file', 'checkbox', 'submit', 'button', 'reset', 'image'].includes(t)) return false;
+    if (skipType((el.type || '').toLowerCase())) return false;
     return !/^cc-/.test(el.getAttribute('autocomplete') || '');
   };
+  const fields = () => [...document.querySelectorAll('input, textarea, select')]
+    .filter(el => el.getAttribute('role') !== 'combobox' && !skipType((el.type || '').toLowerCase()));
   const fillProfile = () => {
-    for (const el of document.querySelectorAll('form textarea')) set(el, v.message);
-    for (const el of document.querySelectorAll('form input')) {
+    for (const el of fields()) {
+      if (el instanceof HTMLTextAreaElement) { set(el, v.message); continue; }
+      if (el instanceof HTMLSelectElement) continue;
       const k = key(el), t = (el.type || 'text').toLowerCase();
-      if (t === 'email' || k.includes('email')) set(el, v.email);
-      else if (t === 'tel' || /phone|telefoon|tel-national/.test(k)) set(el, v.phone);
+      if (t === 'email' || /e-?mail/.test(k)) set(el, v.email);
+      else if (t === 'tel' || /phone|telefoon|tel-national|mobiel|mobile/.test(k)) set(el, v.phone);
       else if (t !== 'text') continue;
       else if (/first|voornaam|given/.test(k)) set(el, v.first);
       else if (/last|achternaam|family|surname/.test(k)) set(el, v.last);
@@ -136,19 +146,17 @@ const fillScript = `(() => {
     }
   };
   const fillSaved = () => {
-    for (const el of document.querySelectorAll('form input, form select')) {
+    for (const el of fields()) {
       const k = fieldKey(el);
-      if (!k || !(k in saved) || done.has(el) || el.disabled || !remembered(el)) continue;
+      if (!k || !(k in saved) || !usable(el) || !remembered(el)) continue;
       const val = saved[k];
       if (el.type === 'radio') {
-        const group = el.form.querySelectorAll('input[type=radio]');
-        if (el.value !== val || [...group].some(r => fieldKey(r) === k && r.checked)) continue;
-        done.add(el);
+        const group = document.querySelectorAll('input[type=radio]');
+        if (el.value !== val || [...group].some(r => fieldKey(r) === k && (r.checked || userEdited.has(r)))) continue;
         el.checked = true;
         fire(el);
       } else if (el instanceof HTMLSelectElement) {
         if (el.selectedIndex > 0 || ![...el.options].some(o => o.value === val)) continue;
-        done.add(el);
         Object.getOwnPropertyDescriptor(proto(el), 'value').set.call(el, val);
         fire(el);
       } else {
@@ -156,18 +164,30 @@ const fillScript = `(() => {
       }
     }
   };
+  // Reports the page's fields (names and labels, never values) for
+  // "funda --log-level debug apply", whenever the set of fields changes.
+  let lastReport = '';
+  const describe = () => {
+    const summary = fields().map(el => [el.tagName.toLowerCase(), el.type || '', el.name || '-', el.id || '-',
+      label(el).replace(/\s+/g, ' ').trim().slice(0, 60) || el.placeholder || '-', el.form ? 'form' : 'no-form'].join('|')).join('\n').slice(0, 4000);
+    if (summary !== lastReport) { lastReport = summary; report({ kind: 'form', host: location.hostname, fields: summary }); }
+  };
   const fill = () => { fillProfile(); fillSaved(); };
   document.addEventListener('change', e => {
     const el = e.target;
-    if (!e.isTrusted || typeof __BINDING__ !== 'function') return;
-    if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement) || !el.form || !remembered(el)) return;
-    if (el.type === 'radio' && !el.checked) return;
+    if (!e.isTrusted) return;
+    if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement) || !remembered(el)) return;
+    if (el.type === 'radio') { if (!el.checked) return; userEdited.add(el); }
     const k = fieldKey(el);
-    if (k) __BINDING__(JSON.stringify({ host: location.hostname, field: k, value: el.value }));
+    if (k && el.value) report({ kind: 'field', host: location.hostname, field: k, value: el.value });
   }, true);
   const start = () => {
     fill();
-    new MutationObserver(fill).observe(document.documentElement, { childList: true, subtree: true });
+    describe();
+    new MutationObserver(() => { fill(); describe(); }).observe(document.documentElement, { childList: true, subtree: true });
+    // Value resets do not change the DOM tree, so also re-check for a while.
+    let passes = 0;
+    const timer = setInterval(() => { fill(); describe(); if (++passes >= 40) clearInterval(timer); }, 500);
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
@@ -190,15 +210,36 @@ const (
 // ParseField decodes a payload the fill script sent through Binding. The
 // page can call the binding too, so the payload is checked like any input.
 func ParseField(payload string) (Field, error) {
-	var f Field
+	var f struct {
+		Field
+		Kind string `json:"kind"`
+	}
 	if err := json.Unmarshal([]byte(payload), &f); err != nil {
 		return Field{}, fmt.Errorf("field payload: %w", err)
 	}
+	if f.Kind != "field" {
+		return Field{}, fmt.Errorf("not a field payload")
+	}
 	f.Host = strings.ToLower(strings.TrimSpace(f.Host))
-	if f.Host == "" || len(f.Host) > 253 || f.Field == "" || len(f.Field) > maxFieldName || len(f.Value) > maxFieldValue {
+	if f.Host == "" || len(f.Host) > 253 || f.Field.Field == "" || len(f.Field.Field) > maxFieldName || len(f.Value) > maxFieldValue {
 		return Field{}, fmt.Errorf("field payload out of bounds")
 	}
-	return f, nil
+	return f.Field, nil
+}
+
+// ParseFormReport decodes the fill script's description of a page's form
+// fields: one line per field, "tag|type|name|id|label|form or no-form".
+// It holds no values. ok is false for any other payload.
+func ParseFormReport(payload string) (host, fields string, ok bool) {
+	var r struct {
+		Kind   string `json:"kind"`
+		Host   string `json:"host"`
+		Fields string `json:"fields"`
+	}
+	if json.Unmarshal([]byte(payload), &r) != nil || r.Kind != "form" || len(r.Host) > 253 || len(r.Fields) > 8000 {
+		return "", "", false
+	}
+	return r.Host, r.Fields, true
 }
 
 // Fields collects the values the user entered during one apply session,

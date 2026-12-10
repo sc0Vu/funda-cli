@@ -87,6 +87,10 @@ func runApply(ctx context.Context, s *store.Store, args []string) error {
 			World:   apply.World,
 			Binding: apply.Binding,
 			OnBinding: func(payload string) {
+				if host, fields, ok := apply.ParseFormReport(payload); ok {
+					log.Debug("form fields on page (tag|type|name|id|label|form)", "host", host, "fields", "\n"+fields)
+					return
+				}
 				if f, err := apply.ParseField(payload); err == nil {
 					entered.Add(f)
 				}

@@ -6,10 +6,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 	"github.com/sc0vu/funda-cli/internal/browser"
 )
 
@@ -23,7 +25,10 @@ func TestFillScriptInChrome(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		w.Write([]byte(`<!doctype html><input id="search" name="q"><div id="slot"></div>
-<script>setTimeout(() => { document.getElementById('slot').innerHTML = '<form>' +
+<div id="contact"><label for="msg">Wil je iets kwijt aan de makelaar?</label><textarea id="msg"></textarea>
+<label for="em">E-mailadres</label><input id="em" type="text"><label for="tel">Telefoonnummer</label><input id="tel" type="text"></div>
+<script>setTimeout(() => { for (const id of ['msg', 'em', 'tel']) document.getElementById(id).value = ''; }, 200);
+setTimeout(() => { document.getElementById('slot').innerHTML = '<form>' +
  '<input name="firstName"><input name="lastName"><input type="email" name="emailAddress"><input type="tel" name="phone">' +
  '<input name="income"><select name="employment"><option value="">Kies</option><option value="temp">Tijdelijk</option><option value="permanent">Vast</option></select>' +
  '<input type="radio" name="persons" value="1"><input type="radio" name="persons" value="2">' +
@@ -38,11 +43,16 @@ func TestFillScriptInChrome(t *testing.T) {
 	}
 	var entered Fields
 	reported := make(chan Field, 16)
+	forms := make(chan string, 64)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	s, err := browser.Open(ctx, ts.URL, filepath.Join(t.TempDir(), "profile"), browser.Options{
 		Script: script, World: World, Binding: Binding,
 		OnBinding: func(p string) {
+			if _, fields, ok := ParseFormReport(p); ok {
+				forms <- fields
+				return
+			}
 			if f, err := ParseField(p); err == nil {
 				entered.Add(f)
 				reported <- f
@@ -64,9 +74,9 @@ func TestFillScriptInChrome(t *testing.T) {
 	if err := chromedp.Do(s.Context(), chromedp.WaitVisible(chromedp.CSS(`textarea[name=body]`))); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(300 * time.Millisecond)
-	got := run(`JSON.stringify([...document.querySelectorAll('input,select,textarea')].map(e => e.name + '=' + (e.type === 'radio' || e.type === 'checkbox' ? e.value + ':' + e.checked : e.value)))`)
-	want := `["q=","firstName=Sam","lastName=de Vries","emailAddress=sam@example.org","phone=0612345678","income=4500","employment=permanent","persons=1:false","persons=2:true","agree=on:false","household=","body=Hello"]`
+	time.Sleep(1200 * time.Millisecond) // past the reset at 200ms and a refill pass
+	got := run(`JSON.stringify([...document.querySelectorAll('input,select,textarea')].map(e => (e.name || e.id) + '=' + (e.type === 'radio' || e.type === 'checkbox' ? e.value + ':' + e.checked : e.value)))`)
+	want := `["q=","firstName=Sam","lastName=de Vries","emailAddress=sam@example.org","phone=0612345678","income=4500","employment=permanent","persons=1:false","persons=2:true","agree=on:false","household=","body=Hello","msg=Hello","em=sam@example.org","tel=0612345678"]`
 	if got != want {
 		t.Fatalf("filled form:\n got %s\nwant %s", got, want)
 	}
@@ -74,6 +84,21 @@ func TestFillScriptInChrome(t *testing.T) {
 	case f := <-reported:
 		t.Fatalf("our own fills must not be reported, got %+v", f)
 	default:
+	}
+	var last string
+	for len(forms) > 0 {
+		last = <-forms
+	}
+	if !strings.Contains(last, "textarea|textarea|-|msg|Wil je iets kwijt aan de makelaar?|no-form") || !strings.Contains(last, "input|email|emailAddress|-|-|form") || strings.Contains(last, "sam@example.org") {
+		t.Fatalf("form report must list names and labels, never values:\n%s", last)
+	}
+	// A field the user cleared stays empty.
+	if err := chromedp.Do(s.Context(), chromedp.SendKeys(chromedp.CSS(`input[name=firstName]`), strings.Repeat(kb.Backspace, 3))); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1200 * time.Millisecond)
+	if v := run(`document.querySelector('input[name=firstName]').value`); v != "" {
+		t.Fatalf("user-cleared field refilled: %q", v)
 	}
 	if err := chromedp.Do(s.Context(), chromedp.SendKeys(chromedp.CSS(`input[name=household]`), "2 adults"), chromedp.Evaluate[chromedp.Void](`document.querySelector('input[name=household]').blur()`)); err != nil {
 		t.Fatal(err)

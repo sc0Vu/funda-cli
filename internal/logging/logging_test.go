@@ -60,3 +60,50 @@ func TestJSONAndContext(t *testing.T) {
 		t.Fatal("expected format error")
 	}
 }
+
+func TestParseLevels(t *testing.T) {
+	l, err := ParseLevels("warn, Client=debug,monitor=info")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Default != slog.LevelWarn || l.For(ComponentClient) != slog.LevelDebug || l.For(ComponentMonitor) != slog.LevelInfo || l.For(ComponentSync) != slog.LevelWarn {
+		t.Fatalf("levels %+v", l)
+	}
+	l, err = ParseLevels("client=debug")
+	if err != nil || l.Default != slog.LevelInfo || l.For(ComponentClient) != slog.LevelDebug {
+		t.Fatalf("component-only spec: %+v, %v", l, err)
+	}
+	if l, err := ParseLevels(""); err != nil || l.Default != slog.LevelInfo {
+		t.Fatalf("empty spec: %+v, %v", l, err)
+	}
+	for _, bad := range []string{"info,warn", "http=debug", "client=", "client=loud", "info,,client=debug", "verbose"} {
+		if _, err := ParseLevels(bad); err == nil {
+			t.Errorf("ParseLevels(%q): expected error", bad)
+		}
+	}
+}
+
+func TestComponentLevels(t *testing.T) {
+	var buf bytes.Buffer
+	l, err := New(&buf, "warn,client=debug", "text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithLogger(context.Background(), l)
+	For(ctx, ComponentClient).Debug("c-debug")
+	For(ctx, ComponentMonitor).Info("m-info")
+	For(ctx, ComponentMonitor).Warn("m-warn")
+	From(ctx).Info("plain-info")
+	From(ctx).Error("plain-error")
+	out := buf.String()
+	for _, want := range []string{"msg=c-debug component=client", "msg=m-warn component=monitor", "msg=plain-error"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %q", want, out)
+		}
+	}
+	for _, unwanted := range []string{"m-info", "plain-info"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("unexpected %q in %q", unwanted, out)
+		}
+	}
+}

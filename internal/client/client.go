@@ -55,7 +55,7 @@ func (c *Client) Get(ctx context.Context, uri string, headers http.Header) ([]by
 		}
 	}
 
-	log := logging.From(ctx)
+	log := logging.For(ctx, logging.ComponentClient)
 	started := time.Now()
 	resp, err := c.HTTP.Do(req)
 	if err != nil {

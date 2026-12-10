@@ -325,6 +325,23 @@ FUNDA_LOG_LEVEL=info FUNDA_LOG_FORMAT=json funda watch --config monitor.yaml
 | `warn` | other listing fetch failures (429, 5xx, timeouts), a check skipped because another check is running |
 | `error` | failed checks, notifications or database writes |
 
+To set a level per area, list `area=level` after an optional default level,
+separated by commas. Areas without their own level use the default (`info`
+when omitted):
+
+```sh
+funda --log-level info,client=debug watch --config monitor.yaml   # HTTP detail only
+FUNDA_LOG_LEVEL=warn,monitor=info funda watch --config monitor.yaml
+```
+
+| Area | Covers |
+|---|---|
+| `client` | HTTP requests with status and timing |
+| `sync` | `sync` and `enrich`: sync counts, enrich candidates and fetch failures |
+| `monitor` | `check` and `watch`: cycles, refreshes, matches, notifications, health server |
+
+Each log line carries a `component` field naming its area.
+
 `--log-format json` emits one JSON object per line for log collectors. In
 Docker, set `FUNDA_LOG_LEVEL` / `FUNDA_LOG_FORMAT` in `.env`.
 

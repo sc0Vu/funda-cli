@@ -15,7 +15,8 @@ TELEGRAM_CHAT_ID=replace-me
 SMTP_USERNAME=
 SMTP_PASSWORD=
 FUNDA_WEBHOOK_URL=
-# Optional: debug | info | warn | error, and text | json
+# Optional: debug | info | warn | error, per area too (e.g. info,client=debug),
+# and text | json
 FUNDA_LOG_LEVEL=info
 FUNDA_LOG_FORMAT=text
 ENV

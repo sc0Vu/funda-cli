@@ -64,7 +64,7 @@ func runMonitor(ctx context.Context, s *store.Store, command string, args []stri
 	if command == "check" {
 		return run()
 	}
-	log := logging.From(ctx)
+	log := logging.For(ctx, logging.ComponentMonitor)
 	interval, _ := time.ParseDuration(c.Interval)
 	log.Info("watch started", "config", *path, "interval", interval.String(), "watches", len(c.Watches))
 	logCheckErr(log, run())
@@ -107,7 +107,7 @@ func logFetchFailure(log logging.Logger, code int) func(msg string, args ...any)
 }
 
 func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify bool) error {
-	log := logging.From(ctx)
+	log := logging.For(ctx, logging.ComponentMonitor)
 	started := time.Now()
 	owner := strconv.FormatInt(time.Now().UnixNano(), 10) + "-" + strconv.Itoa(os.Getpid())
 	locked, lockErr := s.AcquireCheckLock(ctx, owner, 2*time.Hour)

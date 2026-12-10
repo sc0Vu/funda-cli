@@ -109,7 +109,7 @@ func syncSource(ctx context.Context, s *store.Store, source, city, category, sit
 	if err := s.UpsertRefs(ctx, refs); err != nil {
 		return 0, err
 	}
-	logging.From(ctx).Debug("sync finished", "source", src.Key(), "city", city, "category", category, "refs", len(refs), "duration", time.Since(started).Round(time.Millisecond).String())
+	logging.For(ctx, logging.ComponentSync).Debug("sync finished", "source", src.Key(), "city", city, "category", category, "refs", len(refs), "duration", time.Since(started).Round(time.Millisecond).String())
 	return len(refs), nil
 }
 
@@ -155,7 +155,7 @@ func runEnrich(ctx context.Context, s *store.Store, args []string) error {
 	if err != nil {
 		return err
 	}
-	log := logging.From(ctx)
+	log := logging.For(ctx, logging.ComponentSync)
 	log.Debug("enrich candidates", "source", strings.ToLower(*source), "city", *city, "count", len(refs))
 	ok := 0
 	for _, r := range refs {
@@ -532,7 +532,10 @@ Commands:
   funda fetch    [--source NAME] <listing-id> fetch a single listing for debuging purpose
 
 Global options (before the command):
-  --log-level debug|info|warn|error   log verbosity on stderr (default: info)
+  --log-level LEVEL[,AREA=LEVEL...]   log verbosity on stderr (default: info)
+                                      levels: debug, info, warn, error
+                                      areas: client, sync, monitor
+                                      e.g. --log-level info,client=debug
   --log-format text|json              log format (default: text)
 
 Environment:

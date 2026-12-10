@@ -60,7 +60,7 @@ func startHealthServer(ctx context.Context, dbPath string) error {
 	go func() {
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			// A listener failure is fatal to the process: an unhealthy watch must not stay running.
-			logging.From(ctx).Error("health server stopped", "err", err)
+			logging.For(ctx, logging.ComponentMonitor).Error("health server stopped", "err", err)
 			os.Exit(1)
 		}
 	}()

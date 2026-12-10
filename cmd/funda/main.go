@@ -53,7 +53,7 @@ func main() {
 
 	if os.Getenv("FUNDA_ENABLE_HTTP_HEALTH") == "1" && len(args) > 0 && args[0] == "watch" && (len(args) == 1 || args[1] != "list") {
 		if err := startHealthServer(ctx, dbPath); err != nil {
-			logger.Error("health server failed to start", "err", err)
+			logging.For(ctx, logging.ComponentMonitor).Error("health server failed to start", "err", err)
 			os.Exit(1)
 		}
 	}

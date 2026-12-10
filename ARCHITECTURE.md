@@ -49,7 +49,7 @@ All HTTP to listing sources goes through `internal/client`, which wraps
 | `internal/mvgm` | MVGM discovery and detail parsing. |
 | `internal/client` | Browser-impersonating HTTP client. |
 | `internal/alert` | Pure alert-message formatter shared by the monitor and the browser demo (`notify` command). |
-| `internal/logging` | Logger setup (`log/slog`, text or JSON, level from `--log-level`/`FUNDA_LOG_LEVEL`), a `Logger` interface, and context helpers `WithLogger`/`From`. |
+| `internal/logging` | Logger setup (`log/slog`, text or JSON, level from `--log-level`/`FUNDA_LOG_LEVEL`, with per-component overrides such as `info,client=debug`), a `Logger` interface, and context helpers `WithLogger`/`From`/`For` (`For` tags a logger with a component: `client`, `sync` or `monitor`). |
 | `internal/monitor` | Monitor config loading/validation (JSON or YAML) and notification providers. |
 | `internal/game`, `internal/gameimage` | Offline price-guessing and House Hunter games, saves, history, optional photos. |
 | `internal/termmap` | Terminal map rendering from Overpass data. |

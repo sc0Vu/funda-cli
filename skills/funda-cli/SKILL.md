@@ -118,5 +118,7 @@ first 23 results per city.
 - Errors go to stderr as `error: ...` with exit code 1. Logs also go to
   stderr; add `--log-level debug` before the command (e.g. `funda --log-level
   debug enrich ...`) to see HTTP status codes when diagnosing failures, and
-  `--log-level warn` to quiet routine output.
+  `--log-level warn` to quiet routine output. Set a level per area with
+  `--log-level info,client=debug` (areas: `client` for HTTP, `sync` for
+  sync/enrich, `monitor` for check/watch).
 - Report prices with their period (per month for rent) and link `url`.

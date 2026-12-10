@@ -38,21 +38,140 @@ func ParseLevel(s string) (slog.Level, error) {
 	return 0, fmt.Errorf("invalid log level %q (use debug, info, warn or error)", s)
 }
 
-// New returns a logger writing to w at the given level. format is "text"
-// (default) or "json".
+// Components that can get their own level, e.g. "info,client=debug".
+const (
+	ComponentClient  = "client"  // HTTP requests
+	ComponentSync    = "sync"    // sync and enrich
+	ComponentMonitor = "monitor" // check and watch cycles, notifications, health server
+)
+
+var components = []string{ComponentClient, ComponentSync, ComponentMonitor}
+
+// componentKey is the log attribute naming a record's component.
+const componentKey = "component"
+
+// Levels is a default level plus optional per-component overrides.
+type Levels struct {
+	Default    slog.Level
+	Components map[string]slog.Level
+}
+
+// For returns the level for component, or the default.
+func (l Levels) For(component string) slog.Level {
+	if v, ok := l.Components[component]; ok {
+		return v
+	}
+	return l.Default
+}
+
+func (l Levels) min() slog.Level {
+	m := l.Default
+	for _, v := range l.Components {
+		m = min(m, v)
+	}
+	return m
+}
+
+// ParseLevels parses a comma-separated level spec: an optional default level
+// and component=level overrides, e.g. "warn,monitor=info,client=debug".
+// A plain level such as "info" sets the default only.
+func ParseLevels(s string) (Levels, error) {
+	out := Levels{Default: slog.LevelInfo}
+	if strings.TrimSpace(s) == "" {
+		return out, nil
+	}
+	seenDefault := false
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return Levels{}, fmt.Errorf("invalid log level %q: empty entry", s)
+		}
+		name, value, isComponent := strings.Cut(part, "=")
+		if !isComponent {
+			if seenDefault {
+				return Levels{}, fmt.Errorf("invalid log level %q: more than one default level", s)
+			}
+			l, err := ParseLevel(part)
+			if err != nil {
+				return Levels{}, err
+			}
+			out.Default, seenDefault = l, true
+			continue
+		}
+		name = strings.ToLower(strings.TrimSpace(name))
+		if !validComponent(name) {
+			return Levels{}, fmt.Errorf("unknown log component %q (use %s)", name, strings.Join(components, ", "))
+		}
+		if strings.TrimSpace(value) == "" {
+			return Levels{}, fmt.Errorf("missing level for log component %q", name)
+		}
+		l, err := ParseLevel(value)
+		if err != nil {
+			return Levels{}, err
+		}
+		if out.Components == nil {
+			out.Components = map[string]slog.Level{}
+		}
+		out.Components[name] = l
+	}
+	return out, nil
+}
+
+func validComponent(name string) bool {
+	for _, c := range components {
+		if c == name {
+			return true
+		}
+	}
+	return false
+}
+
+// New returns a logger writing to w at the given level spec (see
+// ParseLevels). format is "text" (default) or "json".
 func New(w io.Writer, level, format string) (*slog.Logger, error) {
-	l, err := ParseLevel(level)
+	levels, err := ParseLevels(level)
 	if err != nil {
 		return nil, err
 	}
-	opts := &slog.HandlerOptions{Level: l}
+	opts := &slog.HandlerOptions{Level: levels.min()}
+	var h slog.Handler
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "", "text":
-		return slog.New(slog.NewTextHandler(w, opts)), nil
+		h = slog.NewTextHandler(w, opts)
 	case "json":
-		return slog.New(slog.NewJSONHandler(w, opts)), nil
+		h = slog.NewJSONHandler(w, opts)
+	default:
+		return nil, fmt.Errorf("invalid log format %q (use text or json)", format)
 	}
-	return nil, fmt.Errorf("invalid log format %q (use text or json)", format)
+	return slog.New(&componentHandler{inner: h, levels: levels, level: levels.Default}), nil
+}
+
+// componentHandler filters records by the level of the component named in
+// the logger's attributes (set with For), falling back to the default level.
+type componentHandler struct {
+	inner  slog.Handler
+	levels Levels
+	level  slog.Level
+}
+
+func (h *componentHandler) Enabled(_ context.Context, l slog.Level) bool { return l >= h.level }
+
+func (h *componentHandler) Handle(ctx context.Context, r slog.Record) error {
+	return h.inner.Handle(ctx, r)
+}
+
+func (h *componentHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	level := h.level
+	for _, a := range attrs {
+		if a.Key == componentKey {
+			level = h.levels.For(a.Value.String())
+		}
+	}
+	return &componentHandler{inner: h.inner.WithAttrs(attrs), levels: h.levels, level: level}
+}
+
+func (h *componentHandler) WithGroup(name string) slog.Handler {
+	return &componentHandler{inner: h.inner.WithGroup(name), levels: h.levels, level: h.level}
 }
 
 // Discard returns a logger that drops everything.
@@ -73,4 +192,15 @@ func From(ctx context.Context) Logger {
 		return l
 	}
 	return slog.Default()
+}
+
+// For returns the logger stored in ctx tagged with component, so its records
+// follow that component's level. Loggers other than *slog.Logger are
+// returned unchanged.
+func For(ctx context.Context, component string) Logger {
+	l := From(ctx)
+	if sl, ok := l.(*slog.Logger); ok {
+		return sl.With(componentKey, component)
+	}
+	return l
 }

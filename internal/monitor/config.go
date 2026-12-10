@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sc0vu/funda-cli/internal/apply"
 	"github.com/sc0vu/funda-cli/internal/model"
 	"github.com/sc0vu/funda-cli/internal/sources"
 	"sigs.k8s.io/yaml"
@@ -21,6 +22,8 @@ type Config struct {
 	StatusRefresh  StatusRefresh       `json:"status_refresh"`
 	Providers      map[string]Provider `json:"providers"`
 	Watches        []Watch             `json:"watches"`
+	// Apply holds the applicant's details for "funda apply"; optional.
+	Apply *apply.Profile `json:"apply,omitempty"`
 }
 type StatusRefresh struct {
 	Active           string `json:"active"`
@@ -225,6 +228,11 @@ func Load(path string) (Config, error) {
 			if _, ok := c.Providers[n]; !ok {
 				return c, fmt.Errorf("watch %s: unknown provider %s", w.Name, n)
 			}
+		}
+	}
+	if c.Apply != nil {
+		if err := c.Apply.Validate(); err != nil {
+			return c, err
 		}
 	}
 	for n, p := range c.Providers {

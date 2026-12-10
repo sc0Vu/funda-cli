@@ -189,3 +189,33 @@ watches:
 		t.Fatalf("expected unknown source error, got %v", err)
 	}
 }
+
+func TestLoadApplyProfile(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "monitor.yaml")
+	data := "apply:\n  name: Sam de Vries\n  email: sam@example.org\n  phone: \"0612345678\"\n  message: |\n    Hello, I would like to view {address}.\n"
+	if err := os.WriteFile(p, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Apply == nil || c.Apply.Name != "Sam de Vries" || c.Apply.Phone != "0612345678" || !strings.Contains(c.Apply.Message, "{address}") {
+		t.Fatalf("apply %+v", c.Apply)
+	}
+	bad := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(bad, []byte(`{"apply":{"name":"Sam","message":"Hi"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(bad); err == nil || !strings.Contains(err.Error(), "email") {
+		t.Fatalf("expected email error, got %v", err)
+	}
+	none := filepath.Join(dir, "none.json")
+	if err := os.WriteFile(none, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := Load(none); err != nil || c.Apply != nil {
+		t.Fatalf("apply is optional: %+v, %v", c.Apply, err)
+	}
+}

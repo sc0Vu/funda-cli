@@ -28,6 +28,11 @@ names. Examples: `examples/monitor.json`, `examples/monitor.yaml`.
   never put secrets in the file.
 - Names must be unique. `notify_existing: false` means the first run only
   baselines existing listings and alerts on later ones.
+- `apply` (optional, top level): `name`, `email`, `phone`, `message` for
+  `funda apply`. `name`, a valid `email` and `message` are required when the
+  section is present. `message` placeholders: `{name}`, `{email}`, `{phone}`,
+  `{address}`, `{postcode}`, `{city}`, `{price}`, `{url}`. Listings recorded
+  as applied get no more alerts, which can explain a missing alert.
 
 ## Checking a config
 

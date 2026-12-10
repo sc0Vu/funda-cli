@@ -43,3 +43,14 @@ watches:
     max_price: 1800
     postcodes: ["3513", "3514", "3521-3523", "3533"]
     notify: [telegram_personal]
+
+# Optional: details for "funda apply <listing-id>", which fills a listing's
+# contact form in Chrome for you to send. Placeholders: {name}, {email},
+# {phone}, {address}, {postcode}, {city}, {price}, {url}.
+# apply:
+#   name: Sam de Vries
+#   email: sam@example.org
+#   phone: "0612345678"
+#   message: |
+#     Dear landlord, I would like to view {address} in {city}.
+#     Kind regards, {name}

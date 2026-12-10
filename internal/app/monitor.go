@@ -265,6 +265,14 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 			if !initialized && !c.NotifyExisting && baseline {
 				continue
 			}
+			// Listings the user already applied to need no more alerts.
+			appliedAt, err := s.AppliedAt(ctx, l.Source, l.ID)
+			if err != nil {
+				return err
+			}
+			if appliedAt != "" {
+				continue
+			}
 			fetched, err := time.Parse(time.RFC3339, l.FetchedAt)
 			if err != nil || fetched.Before(cutoff) {
 				continue

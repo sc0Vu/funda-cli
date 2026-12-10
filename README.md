@@ -304,7 +304,8 @@ postcodes are only known after details are fetched. Use the city named on the
 listing, e.g. `amstelveen` for 1181-1189, not `amsterdam`. Listings enriched before
 postcode support have no postcode until their next refresh. The crawler relies on source visibility and cannot
 guarantee immediate discovery. Check source terms and permitted reuse before
-running a public alert service.
+running a public alert service. Listings you recorded with `funda apply` get
+no further alerts.
 
 ### Logging
 
@@ -355,3 +356,45 @@ Example cron entry (adjust binary and config paths):
 ```cron
 */10 * * * * /usr/local/bin/funda check --config /home/user/.config/funda/monitor.json
 ```
+
+## Applying to listings
+
+`funda apply` prepares an application to one listing; you send it yourself.
+Add an `apply` section to your monitor config:
+
+```yaml
+apply:
+  name: Sam de Vries
+  email: sam@example.org
+  phone: "0612345678"
+  message: |
+    Dear landlord, I would like to view {address} in {city}.
+    Kind regards, {name}
+```
+
+Message placeholders: `{name}`, `{email}`, `{phone}`, `{address}`,
+`{postcode}`, `{city}`, `{price}`, `{url}`. Unknown placeholders stay as
+written.
+
+```sh
+funda apply --config monitor.yaml 44609198      # opens Chrome with the form filled
+funda apply --no-browser 44609198               # only print the message
+funda apply list                                # what you applied to (--json too)
+```
+
+`apply` prints the message, then opens the listing in a visible Chrome
+window. When you open the listing's contact form, the window fills empty
+fields: your message in the text box, and name, email and phone by field
+type and name. It never submits or clicks anything: check the form, complete
+any check the site shows, and send it yourself. Then answer `y` at the prompt
+to record the application. Watches do not alert again on listings you
+applied to.
+
+Chrome or Chromium must be installed, so `apply` runs on your own machine,
+not in the Docker image. The window uses its own profile folder, so a login
+(for example to your Funda account) is kept between runs. The folder is
+`$FUNDA_BROWSER_PROFILE`, or else `funda-cli/browser-profile` in your user
+config folder (`~/Library/Application Support` on macOS, `~/.config` on
+Linux), created with mode 0700. It holds your session cookies: do not share
+or commit it. Run `funda fetch` first if the listing has no details yet, or
+`{address}` and `{price}` stay empty.

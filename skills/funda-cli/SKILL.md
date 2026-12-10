@@ -115,6 +115,12 @@ first 23 results per city.
   first. `funda watch` runs forever; start it only in the background or as a
   service when the user asks.
 - `funda game ...` is interactive; do not run it.
+- `funda apply <id>` opens Chrome for the user to send an application
+  themselves and waits for them at a prompt; run it only when the user asks.
+  It never submits the form. `funda apply --no-browser <id>` prints the
+  message from the config's `apply` template; `funda apply list --json`
+  lists recorded applications (`source`, `listing_id`, `applied_at`,
+  `address`, `city`, `price`, `url`). Watches skip applied listings.
 - Errors go to stderr as `error: ...` with exit code 1. Logs also go to
   stderr; add `--log-level debug` before the command (e.g. `funda --log-level
   debug enrich ...`) to see HTTP status codes when diagnosing failures, and

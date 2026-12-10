@@ -178,7 +178,8 @@ func (s *Store) initLifecycle() error {
  next_attempt_at TEXT, claimed_until TEXT, last_error TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, sent_at TEXT,
  PRIMARY KEY(watch_name,source,listing_id,provider,event_type,event_key));
  CREATE INDEX IF NOT EXISTS idx_notification_jobs_due ON notification_jobs(status,next_attempt_at);
- CREATE TABLE IF NOT EXISTS price_drop_events(source TEXT NOT NULL,listing_id TEXT NOT NULL,event_key TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(source,listing_id,event_key));`)
+ CREATE TABLE IF NOT EXISTS price_drop_events(source TEXT NOT NULL,listing_id TEXT NOT NULL,event_key TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(source,listing_id,event_key));
+ CREATE TABLE IF NOT EXISTS applications(source TEXT NOT NULL,listing_id TEXT NOT NULL,applied_at TEXT NOT NULL,PRIMARY KEY(source,listing_id));`)
 	return err
 }
 
@@ -798,6 +799,55 @@ func (s *Store) BaselineKnownRefs(ctx context.Context, watch, source, city, cate
  SELECT ?,source,id FROM listing_refs WHERE source=? AND LOWER(city)=LOWER(?) AND transaction_type=?`, watch, source, city, category)
 	return err
 }
+
+// RecordApplication marks a listing as applied to. Recording it again keeps
+// the first time.
+func (s *Store) RecordApplication(ctx context.Context, source, id string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO applications(source,listing_id,applied_at) VALUES(?,?,?)`, source, id, at.UTC().Format(time.RFC3339))
+	return err
+}
+
+// AppliedAt returns when the user applied to a listing, or "" if never.
+func (s *Store) AppliedAt(ctx context.Context, source, id string) (string, error) {
+	var at string
+	err := s.db.QueryRowContext(ctx, `SELECT applied_at FROM applications WHERE source=? AND listing_id=?`, source, id).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return at, err
+}
+
+// Application is one recorded application, with the listing if stored.
+type Application struct {
+	Source    string  `json:"source"`
+	ListingID string  `json:"listing_id"`
+	AppliedAt string  `json:"applied_at"`
+	Address   string  `json:"address"`
+	City      string  `json:"city"`
+	Price     float64 `json:"price"`
+	URL       string  `json:"url"`
+}
+
+// Applications lists recorded applications, newest first.
+func (s *Store) Applications(ctx context.Context) ([]Application, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT a.source,a.listing_id,a.applied_at,COALESCE(l.address,''),COALESCE(l.city,r.city,''),COALESCE(l.price,0),COALESCE(l.url,r.url,'')
+ FROM applications a LEFT JOIN listings l ON l.source=a.source AND l.id=a.listing_id
+ LEFT JOIN listing_refs r ON r.source=a.source AND r.id=a.listing_id ORDER BY a.applied_at DESC,a.source,a.listing_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Application
+	for rows.Next() {
+		var a Application
+		if err := rows.Scan(&a.Source, &a.ListingID, &a.AppliedAt, &a.Address, &a.City, &a.Price, &a.URL); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) WasBaselineRef(ctx context.Context, watch, source, id string) (bool, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM watch_baseline_refs WHERE watch_name=? AND source=? AND listing_id=?`, watch, source, id).Scan(&n)

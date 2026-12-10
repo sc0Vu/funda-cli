@@ -58,6 +58,11 @@ func (a App) Run(ctx context.Context, args []string) error {
 		return runMap(ctx, s, args[1:])
 	case "fetch":
 		return runFetch(ctx, s, args[1:])
+	case "apply":
+		if len(args) > 1 && args[1] == "list" {
+			return runApplyList(ctx, s, args[2:])
+		}
+		return runApply(ctx, s, args[1:])
 	case "help", "-h", "--help":
 		usage()
 		return nil
@@ -331,6 +336,32 @@ func writeJSON(v any) error {
 	return enc.Encode(v)
 }
 
+// findListing returns the stored listing with id, from source or, with
+// source "all", from the one source that has it.
+func findListing(ctx context.Context, s *store.Store, source, id string) (model.Listing, error) {
+	items, err := s.Search(ctx, store.SearchQuery{ID: id, Source: strings.ToLower(source), Limit: 2})
+	if err != nil {
+		return model.Listing{}, err
+	}
+	var matches []model.Listing
+	for _, l := range items {
+		if l.ID == id {
+			matches = append(matches, l)
+		}
+	}
+	if len(matches) == 0 {
+		return model.Listing{}, fmt.Errorf("listing %s not found", id)
+	}
+	if len(matches) > 1 {
+		var sources []string
+		for _, l := range matches {
+			sources = append(sources, l.Source)
+		}
+		return model.Listing{}, fmt.Errorf("listing ID %s exists in multiple sources (%s); use --source", id, strings.Join(sources, ", "))
+	}
+	return matches[0], nil
+}
+
 func runView(ctx context.Context, s *store.Store, args []string) error {
 	fs := flag.NewFlagSet("view", flag.ContinueOnError)
 	source := fs.String("source", "all", sourceHelp(true))
@@ -342,28 +373,10 @@ func runView(ctx context.Context, s *store.Store, args []string) error {
 	if fs.NArg() != 1 {
 		return fmt.Errorf("usage: funda view [--source NAME] [--map] [--json] <listing-id>")
 	}
-	id := fs.Arg(0)
-	items, err := s.Search(ctx, store.SearchQuery{ID: id, Source: strings.ToLower(*source), Limit: 2})
+	l, err := findListing(ctx, s, *source, fs.Arg(0))
 	if err != nil {
 		return err
 	}
-	var matches []model.Listing
-	for _, l := range items {
-		if l.ID == id {
-			matches = append(matches, l)
-		}
-	}
-	if len(matches) == 0 {
-		return fmt.Errorf("listing %s not found", id)
-	}
-	if len(matches) > 1 {
-		var sources []string
-		for _, l := range matches {
-			sources = append(sources, l.Source)
-		}
-		return fmt.Errorf("listing ID %s exists in multiple sources (%s); use --source", id, strings.Join(sources, ", "))
-	}
-	l := matches[0]
 	if *jsonOut {
 		out := struct {
 			model.Listing
@@ -527,6 +540,9 @@ Commands:
   funda enrich  --source NAME --city utrecht --limit 25
   funda search  --source all|NAME  [--city utrecht] [--postcode 3511,3512AB] [--category rent] [--unfetched|--fetched] [--max-price 2000] [--min-area 50] [--json]
   funda view    [--source NAME] [--map] [--json] <listing-id>
+  funda apply   [--config monitor.json] [--source NAME] [--no-browser] <listing-id>
+                                       fill a listing's contact form in Chrome; you send it
+  funda apply list [--json]            listings you applied to
   funda version                        print the version
   funda map     [--source NAME] [--width 90] [--height 26] [--radius 450] [--buildings] [--no-color] <listing-id>
   funda fetch    [--source NAME] <listing-id> fetch a single listing for debuging purpose
@@ -542,5 +558,6 @@ Environment:
   FUNDA_DB          SQLite path (default: ./funda.db)
   FUNDA_LOG_LEVEL   default for --log-level
   FUNDA_LOG_FORMAT  default for --log-format
+  FUNDA_BROWSER_PROFILE  Chrome profile folder for "apply" (keeps your logins)
 `)
 }

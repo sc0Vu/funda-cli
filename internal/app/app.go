@@ -109,7 +109,7 @@ func syncSource(ctx context.Context, s *store.Store, source, city, category, sit
 	if err := s.UpsertRefs(ctx, refs); err != nil {
 		return 0, err
 	}
-	logging.From(ctx).Debug("sync finished", "source", src.Key(), "city", city, "refs", len(refs), "duration", time.Since(started).Round(time.Millisecond).String())
+	logging.From(ctx).Debug("sync finished", "source", src.Key(), "city", city, "category", category, "refs", len(refs), "duration", time.Since(started).Round(time.Millisecond).String())
 	return len(refs), nil
 }
 

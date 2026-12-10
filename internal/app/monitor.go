@@ -67,9 +67,7 @@ func runMonitor(ctx context.Context, s *store.Store, command string, args []stri
 	log := logging.From(ctx)
 	interval, _ := time.ParseDuration(c.Interval)
 	log.Info("watch started", "config", *path, "interval", interval.String(), "watches", len(c.Watches))
-	if err := run(); err != nil {
-		log.Error("check failed", "err", err)
-	}
+	logCheckErr(log, run())
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -78,12 +76,36 @@ func runMonitor(ctx context.Context, s *store.Store, command string, args []stri
 			log.Info("watch stopped")
 			return nil
 		case <-ticker.C:
-			if err := run(); err != nil {
-				log.Error("check failed", "err", err)
-			}
+			logCheckErr(log, run())
 		}
 	}
 }
+
+// errCheckRunning means another process holds the check lock.
+var errCheckRunning = errors.New("another funda check is already running")
+
+// logCheckErr logs a failed watch cycle. A cycle skipped because another
+// check holds the lock is expected and logged as a warning.
+func logCheckErr(log logging.Logger, err error) {
+	switch {
+	case err == nil:
+	case errors.Is(err, errCheckRunning):
+		log.Warn("check skipped", "err", err)
+	default:
+		log.Error("check failed", "err", err)
+	}
+}
+
+// logFetchFailure picks the level for a failed listing fetch. 404 and 410
+// are the normal way a listing disappears, so they log at info; other
+// failures log at warn.
+func logFetchFailure(log logging.Logger, code int) func(msg string, args ...any) {
+	if code == http.StatusNotFound || code == http.StatusGone {
+		return log.Info
+	}
+	return log.Warn
+}
+
 func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify bool) error {
 	log := logging.From(ctx)
 	started := time.Now()
@@ -93,7 +115,7 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 		return lockErr
 	}
 	if !locked {
-		return fmt.Errorf("another funda check is already running")
+		return errCheckRunning
 	}
 	defer s.ReleaseCheckLock(context.Background(), owner)
 	log.Info("check started", "watches", len(c.Watches), "notify", !noNotify)
@@ -137,11 +159,9 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 				continue
 			}
 			discovered[key] = true
-			n, err := syncSource(ctx, s, w.Source, city, w.Category, defaultIndex, "chrome", 30*time.Second)
-			if err != nil {
+			if _, err := syncSource(ctx, s, w.Source, city, w.Category, defaultIndex, "chrome", 30*time.Second); err != nil {
 				return fmt.Errorf("sync %s: %w", key, err)
 			}
-			log.Debug("synced listing references", "source", w.Source, "city", city, "category", w.Category, "refs", n)
 		}
 	}
 	// Refresh new and stale listings before evaluating any watch.
@@ -206,7 +226,7 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 				return recordErr
 			}
 			fetchFailed++
-			log.Warn("listing fetch failed", "source", r.Source, "id", r.ID, "http_status", code, "retry_in", retry.String(), "err", err)
+			logFetchFailure(log, code)("listing fetch failed", "source", r.Source, "id", r.ID, "http_status", code, "retry_in", retry.String(), "err", err)
 			continue
 		}
 		fetchedOK++

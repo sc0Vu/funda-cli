@@ -321,8 +321,8 @@ FUNDA_LOG_LEVEL=info FUNDA_LOG_FORMAT=json funda watch --config monitor.yaml
 | Level | What you see |
 |---|---|
 | `debug` | HTTP requests with status and timing, sync counts, refresh candidates, each refreshed listing |
-| `info` (default) | check start/finish, refresh totals, matches per watch, notifications sent |
-| `warn` | listing fetches that failed (404, 429, timeouts) |
+| `info` (default) | check start/finish, refresh totals, matches per watch, notifications sent, listings gone from their source (404, 410) |
+| `warn` | other listing fetch failures (429, 5xx, timeouts), a check skipped because another check is running |
 | `error` | failed checks, notifications or database writes |
 
 `--log-format json` emits one JSON object per line for log collectors. In

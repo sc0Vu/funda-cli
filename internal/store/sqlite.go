@@ -179,7 +179,8 @@ func (s *Store) initLifecycle() error {
  PRIMARY KEY(watch_name,source,listing_id,provider,event_type,event_key));
  CREATE INDEX IF NOT EXISTS idx_notification_jobs_due ON notification_jobs(status,next_attempt_at);
  CREATE TABLE IF NOT EXISTS price_drop_events(source TEXT NOT NULL,listing_id TEXT NOT NULL,event_key TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(source,listing_id,event_key));
- CREATE TABLE IF NOT EXISTS applications(source TEXT NOT NULL,listing_id TEXT NOT NULL,applied_at TEXT NOT NULL,PRIMARY KEY(source,listing_id));`)
+ CREATE TABLE IF NOT EXISTS applications(source TEXT NOT NULL,listing_id TEXT NOT NULL,applied_at TEXT NOT NULL,PRIMARY KEY(source,listing_id));
+ CREATE TABLE IF NOT EXISTS apply_fields(host TEXT NOT NULL,field TEXT NOT NULL,value TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(host,field));`)
 	return err
 }
 
@@ -815,6 +816,54 @@ func (s *Store) AppliedAt(ctx context.Context, source, id string) (string, error
 		return "", nil
 	}
 	return at, err
+}
+
+// SaveApplyFields stores form values the user entered on host, keyed by
+// field name, replacing earlier values for the same fields.
+func (s *Store) SaveApplyFields(ctx context.Context, host string, fields map[string]string, at time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for field, value := range fields {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO apply_fields(host,field,value,updated_at) VALUES(?,?,?,?)
+ ON CONFLICT(host,field) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`, host, field, value, at.UTC().Format(time.RFC3339)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ApplyFields returns the saved form values by host, then field name.
+func (s *Store) ApplyFields(ctx context.Context) (map[string]map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT host,field,value FROM apply_fields`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]map[string]string{}
+	for rows.Next() {
+		var host, field, value string
+		if err := rows.Scan(&host, &field, &value); err != nil {
+			return nil, err
+		}
+		if out[host] == nil {
+			out[host] = map[string]string{}
+		}
+		out[host][field] = value
+	}
+	return out, rows.Err()
+}
+
+// ClearApplyFields deletes the saved form values of host, or of every host
+// when host is empty, and returns how many it deleted.
+func (s *Store) ClearApplyFields(ctx context.Context, host string) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM apply_fields WHERE ?='' OR host=?`, host, host)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // Application is one recorded application, with the listing if stored.

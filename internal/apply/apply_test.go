@@ -42,7 +42,7 @@ func TestRender(t *testing.T) {
 func TestFillScriptEscapesValues(t *testing.T) {
 	p := Profile{Name: "Sam de Vries", Email: "sam@example.org", Phone: "06"}
 	msg := "line1\n</script><script>alert(1)</script> \"quoted\" `tick` ${x}"
-	s, err := FillScript(p, msg)
+	s, err := FillScript(p, msg, map[string]map[string]string{"www.funda.nl": {"income": "</script>4500"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,6 +57,15 @@ func TestFillScriptEscapesValues(t *testing.T) {
 	}
 	if v["message"] != msg || v["first"] != "Sam" || v["last"] != "de Vries" || v["email"] != "sam@example.org" {
 		t.Fatalf("values %v", v)
+	}
+	start = strings.Index(s, "const saved = (") + len("const saved = (")
+	end = strings.Index(s[start:], ")[location.hostname]") + start
+	var saved map[string]map[string]string
+	if err := json.Unmarshal([]byte(s[start:end]), &saved); err != nil || saved["www.funda.nl"]["income"] != "</script>4500" {
+		t.Fatalf("embedded saved fields %v, %v", saved, err)
+	}
+	if !strings.Contains(s, Binding+"(JSON.stringify(") {
+		t.Fatal("binding name not embedded")
 	}
 	if strings.Contains(s, ".submit(") || strings.Contains(s, "requestSubmit") || strings.Contains(s, ".click(") {
 		t.Fatal("fill script must never submit or click")
@@ -76,5 +85,52 @@ func TestProfileDir(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0o700 {
 		t.Fatalf("mode %v, want 0700", info.Mode().Perm())
+	}
+}
+
+func TestParseField(t *testing.T) {
+	f, err := ParseField(`{"host":"WWW.Funda.nl ","field":"income","value":"4500"}`)
+	if err != nil || f != (Field{Host: "www.funda.nl", Field: "income", Value: "4500"}) {
+		t.Fatalf("ParseField = %+v, %v", f, err)
+	}
+	for _, bad := range []string{
+		`not json`,
+		`{"host":"","field":"income","value":"1"}`,
+		`{"host":"a.nl","field":"","value":"1"}`,
+		`{"host":"a.nl","field":"` + strings.Repeat("x", 101) + `","value":"1"}`,
+		`{"host":"a.nl","field":"income","value":"` + strings.Repeat("x", 501) + `"}`,
+	} {
+		if _, err := ParseField(bad); err == nil {
+			t.Errorf("ParseField(%.40q): expected error", bad)
+		}
+	}
+}
+
+func TestFieldsKeepsLastValueAndCaps(t *testing.T) {
+	var c Fields
+	c.Add(Field{Host: "a.nl", Field: "income", Value: "4000"})
+	c.Add(Field{Host: "a.nl", Field: "income", Value: "4500"})
+	c.Add(Field{Host: "b.nl", Field: "persons", Value: "2"})
+	got := c.ByHost()
+	if got["a.nl"]["income"] != "4500" || got["b.nl"]["persons"] != "2" || len(got) != 2 {
+		t.Fatalf("ByHost = %v", got)
+	}
+	got["a.nl"]["income"] = "changed"
+	if c.ByHost()["a.nl"]["income"] != "4500" {
+		t.Fatal("ByHost must return a copy")
+	}
+	for i := 0; i < maxFields+10; i++ {
+		c.Add(Field{Host: "c.nl", Field: "f" + strings.Repeat("x", i%3) + string(rune('a'+i%26)) + string(rune('a'+i/26)), Value: "v"})
+	}
+	total := 0
+	for _, fields := range c.ByHost() {
+		total += len(fields)
+	}
+	if total != maxFields {
+		t.Fatalf("held %d fields, want cap %d", total, maxFields)
+	}
+	c.Add(Field{Host: "a.nl", Field: "income", Value: "5000"})
+	if c.ByHost()["a.nl"]["income"] != "5000" {
+		t.Fatal("updating a held field must work at the cap")
 	}
 }

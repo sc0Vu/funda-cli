@@ -121,6 +121,9 @@ first 23 results per city.
   message from the config's `apply` template; `funda apply list --json`
   lists recorded applications (`source`, `listing_id`, `applied_at`,
   `address`, `city`, `price`, `url`). Watches skip applied listings.
+  `funda apply fields --json` shows form values remembered per site
+  (host, then field name, then value); they are personal data, so show them
+  only when the user asks.
 - Errors go to stderr as `error: ...` with exit code 1. Logs also go to
   stderr; add `--log-level debug` before the command (e.g. `funda --log-level
   debug enrich ...`) to see HTTP status codes when diagnosing failures, and

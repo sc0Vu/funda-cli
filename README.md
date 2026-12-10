@@ -380,6 +380,8 @@ written.
 funda apply --config monitor.yaml 44609198      # opens Chrome with the form filled
 funda apply --no-browser 44609198               # only print the message
 funda apply list                                # what you applied to (--json too)
+funda apply fields                              # form values remembered per site
+funda apply fields --clear [--host www.funda.nl]
 ```
 
 `apply` prints the message, then opens the listing in a visible Chrome
@@ -389,6 +391,16 @@ type and name. It never submits or clicks anything: check the form, complete
 any check the site shows, and send it yourself. Then answer `y` at the prompt
 to record the application. Watches do not alert again on listings you
 applied to.
+
+Other fields you fill in by hand (income, household size, move-in date,
+dropdowns, radio buttons) are remembered per site and field name once you
+answer `y`, and filled in for you on that site next time. Values are kept
+only for applications you confirm. Message boxes, passwords, hidden and
+file fields, payment fields and checkboxes (such as consent boxes) are never
+remembered or ticked for you. Remembered values sit unencrypted in the
+local database; see them with `funda apply fields` and delete them with
+`--clear`. The fill script runs in an isolated part of the page, so the
+site's own scripts cannot read the remembered values.
 
 Chrome or Chromium must be installed, so `apply` runs on your own machine,
 not in the Docker image. The window uses its own profile folder, so a login

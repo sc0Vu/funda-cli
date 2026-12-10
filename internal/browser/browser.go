@@ -12,8 +12,24 @@ import (
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
+	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
+
+// Options configure the script that runs on every page the window loads.
+type Options struct {
+	// Script runs on every page before the page's own scripts; empty for
+	// none.
+	Script string
+	// World, when set, runs Script in an isolated JavaScript world of that
+	// name: it shares the page's DOM but not its variables, so page scripts
+	// cannot read it.
+	World string
+	// Binding, when set, is a function exposed to Script (in World if set)
+	// that takes one string; each call is passed to OnBinding.
+	Binding   string
+	OnBinding func(payload string)
+}
 
 // Session is an open browser window.
 type Session struct {
@@ -22,9 +38,9 @@ type Session struct {
 	cancelAlloc context.CancelFunc
 }
 
-// Open starts Chrome with profileDir as its user data folder, adds script
-// to run on every page it loads (may be empty), and navigates to url.
-func Open(ctx context.Context, url, profileDir, script string) (*Session, error) {
+// Open starts Chrome with profileDir as its user data folder, sets up the
+// script in opts, and navigates to url.
+func Open(ctx context.Context, url, profileDir string, opts Options) (*Session, error) {
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(ctx,
 		chromedp.NoFirstRun,
 		chromedp.NoDefaultBrowserCheck,
@@ -32,14 +48,35 @@ func Open(ctx context.Context, url, profileDir, script string) (*Session, error)
 	)
 	tabCtx, cancelTab := chromedp.NewContext(allocCtx)
 	s := &Session{ctx: tabCtx, cancelTab: cancelTab, cancelAlloc: cancelAlloc}
-	if script != "" {
-		addScript := chromedp.Action[page.AddScriptToEvaluateOnNewDocumentResult](func(ctx context.Context, t *chromedp.Target) (page.AddScriptToEvaluateOnNewDocumentResult, error) {
-			return cdp.Call(ctx, t, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: script})
-		})
-		if _, err := chromedp.Run(tabCtx, addScript); err != nil {
-			s.Close()
-			return nil, fmt.Errorf("start Chrome (is Chrome or Chromium installed?): %w", err)
+	setup := chromedp.Action[chromedp.Void](func(ctx context.Context, t *chromedp.Target) (chromedp.Void, error) {
+		if opts.Binding != "" {
+			if _, err := cdp.Call(ctx, t, runtime.AddBinding, runtime.AddBindingParams{Name: opts.Binding, ExecutionContextName: opts.World}); err != nil {
+				return chromedp.Void{}, err
+			}
 		}
+		if opts.Script != "" {
+			if _, err := cdp.Call(ctx, t, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: opts.Script, WorldName: opts.World}); err != nil {
+				return chromedp.Void{}, err
+			}
+		}
+		return chromedp.Void{}, nil
+	})
+	if err := chromedp.Do(tabCtx, setup); err != nil {
+		s.Close()
+		return nil, fmt.Errorf("start Chrome (is Chrome or Chromium installed?): %w", err)
+	}
+	if opts.Binding != "" && opts.OnBinding != nil {
+		calls := chromedp.Events(tabCtx, runtime.BindingCalled)
+		go func() {
+			for ev, err := range calls {
+				if err != nil {
+					return
+				}
+				if ev.Name == opts.Binding {
+					opts.OnBinding(ev.Payload)
+				}
+			}
+		}()
 	}
 	if err := chromedp.Do(tabCtx, chromedp.Navigate(url)); err != nil {
 		s.Close()
@@ -47,6 +84,10 @@ func Open(ctx context.Context, url, profileDir, script string) (*Session, error)
 	}
 	return s, nil
 }
+
+// Context returns the chromedp context of the window's tab, for running
+// further actions in it.
+func (s *Session) Context() context.Context { return s.ctx }
 
 // Close shuts the browser down cleanly so it writes its cookies to the
 // profile folder. It is safe to call after the user closed the window.

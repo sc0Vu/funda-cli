@@ -1,0 +1,89 @@
+package apply
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/chromedp/chromedp"
+	"github.com/sc0vu/funda-cli/internal/browser"
+)
+
+// TestFillScriptInChrome runs the fill script in a real Chrome window
+// against a local form. It needs Chrome and a display, so it runs only with
+// FUNDA_BROWSER_TEST=1.
+func TestFillScriptInChrome(t *testing.T) {
+	if os.Getenv("FUNDA_BROWSER_TEST") != "1" {
+		t.Skip("set FUNDA_BROWSER_TEST=1 to open a real Chrome window")
+	}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(`<!doctype html><input id="search" name="q"><div id="slot"></div>
+<script>setTimeout(() => { document.getElementById('slot').innerHTML = '<form>' +
+ '<input name="firstName"><input name="lastName"><input type="email" name="emailAddress"><input type="tel" name="phone">' +
+ '<input name="income"><select name="employment"><option value="">Kies</option><option value="temp">Tijdelijk</option><option value="permanent">Vast</option></select>' +
+ '<input type="radio" name="persons" value="1"><input type="radio" name="persons" value="2">' +
+ '<input type="checkbox" name="agree"><input name="household"><textarea name="body"></textarea></form>'; }, 300);</script>`))
+	}))
+	defer ts.Close()
+
+	saved := map[string]map[string]string{"127.0.0.1": {"income": "4500", "employment": "permanent", "persons": "2", "agree": "on"}}
+	script, err := FillScript(Profile{Name: "Sam de Vries", Email: "sam@example.org", Phone: "0612345678"}, "Hello", saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entered Fields
+	reported := make(chan Field, 16)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	s, err := browser.Open(ctx, ts.URL, filepath.Join(t.TempDir(), "profile"), browser.Options{
+		Script: script, World: World, Binding: Binding,
+		OnBinding: func(p string) {
+			if f, err := ParseField(p); err == nil {
+				entered.Add(f)
+				reported <- f
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	run := func(js string) string {
+		t.Helper()
+		v, err := chromedp.Run(s.Context(), chromedp.Evaluate[string](js))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if err := chromedp.Do(s.Context(), chromedp.WaitVisible(chromedp.CSS(`textarea[name=body]`))); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	got := run(`JSON.stringify([...document.querySelectorAll('input,select,textarea')].map(e => e.name + '=' + (e.type === 'radio' || e.type === 'checkbox' ? e.value + ':' + e.checked : e.value)))`)
+	want := `["q=","firstName=Sam","lastName=de Vries","emailAddress=sam@example.org","phone=0612345678","income=4500","employment=permanent","persons=1:false","persons=2:true","agree=on:false","household=","body=Hello"]`
+	if got != want {
+		t.Fatalf("filled form:\n got %s\nwant %s", got, want)
+	}
+	select {
+	case f := <-reported:
+		t.Fatalf("our own fills must not be reported, got %+v", f)
+	default:
+	}
+	if err := chromedp.Do(s.Context(), chromedp.SendKeys(chromedp.CSS(`input[name=household]`), "2 adults"), chromedp.Evaluate[chromedp.Void](`document.querySelector('input[name=household]').blur()`)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case f := <-reported:
+		if f != (Field{Host: "127.0.0.1", Field: "household", Value: "2 adults"}) {
+			t.Fatalf("reported %+v", f)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("typed field not reported")
+	}
+}

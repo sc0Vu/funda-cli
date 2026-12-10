@@ -46,7 +46,9 @@ watches:
 
 # Optional: details for "funda apply <listing-id>", which fills a listing's
 # contact form in Chrome for you to send. Placeholders: {name}, {email},
-# {phone}, {address}, {postcode}, {city}, {price}, {url}.
+# {phone}, {address}, {postcode}, {city}, {price}, {url}. Other fields you
+# fill in by hand (income, household size, ...) are remembered per site
+# after you confirm the application; see "funda apply fields".
 # apply:
 #   name: Sam de Vries
 #   email: sam@example.org

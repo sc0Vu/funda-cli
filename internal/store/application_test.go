@@ -59,3 +59,38 @@ func TestApplications(t *testing.T) {
 		t.Fatalf("joined listing: %+v", a)
 	}
 }
+
+func TestApplyFields(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	now := time.Now()
+	if err := s.SaveApplyFields(ctx, "www.funda.nl", map[string]string{"income": "4000", "persons": "2"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveApplyFields(ctx, "www.funda.nl", map[string]string{"income": "4500"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveApplyFields(ctx, "mvgm.nl", map[string]string{"income": "3900"}, now); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.ApplyFields(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all["www.funda.nl"]["income"] != "4500" || all["www.funda.nl"]["persons"] != "2" || all["mvgm.nl"]["income"] != "3900" {
+		t.Fatalf("ApplyFields = %v", all)
+	}
+	if n, err := s.ClearApplyFields(ctx, "mvgm.nl"); err != nil || n != 1 {
+		t.Fatalf("clear host: %d, %v", n, err)
+	}
+	if n, err := s.ClearApplyFields(ctx, ""); err != nil || n != 2 {
+		t.Fatalf("clear all: %d, %v", n, err)
+	}
+	if all, _ := s.ApplyFields(ctx); len(all) != 0 {
+		t.Fatalf("left %v", all)
+	}
+}

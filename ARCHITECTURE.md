@@ -41,7 +41,7 @@ All HTTP to listing sources goes through `internal/client`, which wraps
 | `cmd/funda-wasm` | WebAssembly entry point; exposes `fundaExec` to `site/demo.js`. |
 | `internal/app` | Command parsing and orchestration for every subcommand, including the monitor cycle (`monitor.go`) and games (`game.go`). |
 | `internal/model` | Shared types (`Listing`, `ListingRef`, `RentalDetails`), Funda JSON response parsing, postcode parsing/matching. No internal imports. |
-| `internal/store` | SQLite access (`modernc.org/sqlite`): schema, additive migrations, search, lifecycle, notification jobs, check lock, recorded applications. |
+| `internal/store` | SQLite access (`modernc.org/sqlite`): schema, additive migrations, search, lifecycle, notification jobs, check lock, recorded applications and remembered form values (`apply_fields`). |
 | `internal/sources` | Source registry: the `Source` interface (`Sync`, `Fetch`, categories, city-scoped or nationwide) and adapters for Funda and MVGM. Every command and the monitor look sources up here. |
 | `internal/kamernet`, `internal/housinganywhere`, `internal/vesteda` | Further rental sources (see `SOURCES.md`). |
 | `internal/sitemap` | Funda sitemap discovery. |
@@ -51,8 +51,8 @@ All HTTP to listing sources goes through `internal/client`, which wraps
 | `internal/alert` | Pure alert-message formatter shared by the monitor and the browser demo (`notify` command). |
 | `internal/logging` | Logger setup (`log/slog`, text or JSON, level from `--log-level`/`FUNDA_LOG_LEVEL`, with per-component overrides such as `info,client=debug`), a `Logger` interface, and context helpers `WithLogger`/`From`/`For` (`For` tags a logger with a component: `client`, `sync` or `monitor`). |
 | `internal/monitor` | Monitor config loading/validation (JSON or YAML) and notification providers. |
-| `internal/apply` | Applicant profile (`apply` config section), message templates, the contact-form fill script, and the browser profile folder. Never submits. |
-| `internal/browser` | Opens a visible Chrome window (`chromedp`, pure Go) with a persistent profile and a script that runs on each page. Used only by `apply`. |
+| `internal/apply` | Applicant profile (`apply` config section), message templates, the contact-form fill script (profile values, then values remembered per host; reports fields the user changes by hand), and the browser profile folder. Never submits. |
+| `internal/browser` | Opens a visible Chrome window (`chromedp`, pure Go) with a persistent profile, a script that runs on each page in an isolated JavaScript world, and a binding that passes the script's reports back to Go. Used only by `apply`. |
 | `internal/game`, `internal/gameimage` | Offline price-guessing and House Hunter games, saves, history, optional photos. |
 | `internal/termmap` | Terminal map rendering from Overpass data. |
 | `internal/webdemo` | Offline command interpreter over fictional data for the browser demo (`search`, `show`, `guess`, `notify`). Must not import `store`, `client` or `app`. |

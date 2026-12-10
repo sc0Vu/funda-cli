@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -55,16 +56,30 @@ func runApply(ctx context.Context, s *store.Store, args []string) error {
 	message := c.Apply.Render(l)
 	fmt.Printf("%s, %s\n%s\n\n%s\n\n", l.Address, l.City, l.URL, message)
 
+	var entered apply.Fields
 	if !*noBrowser {
 		profile, err := apply.ProfileDir()
 		if err != nil {
 			return err
 		}
-		script, err := apply.FillScript(*c.Apply, message)
+		saved, err := s.ApplyFields(ctx)
 		if err != nil {
 			return err
 		}
-		session, err := browser.Open(ctx, l.URL, profile, script)
+		script, err := apply.FillScript(*c.Apply, message, saved)
+		if err != nil {
+			return err
+		}
+		session, err := browser.Open(ctx, l.URL, profile, browser.Options{
+			Script:  script,
+			World:   apply.World,
+			Binding: apply.Binding,
+			OnBinding: func(payload string) {
+				if f, err := apply.ParseField(payload); err == nil {
+					entered.Add(f)
+				}
+			},
+		})
 		if err != nil {
 			return err
 		}
@@ -75,10 +90,68 @@ func runApply(ctx context.Context, s *store.Store, args []string) error {
 		fmt.Println("not recorded")
 		return nil
 	}
-	if err := s.RecordApplication(ctx, l.Source, l.ID, time.Now()); err != nil {
+	now := time.Now()
+	if err := s.RecordApplication(ctx, l.Source, l.ID, now); err != nil {
 		return err
 	}
 	fmt.Printf("recorded application to %s %s; watches will not alert on it again\n", l.Source, l.ID)
+	for host, fields := range entered.ByHost() {
+		if err := s.SaveApplyFields(ctx, host, fields, now); err != nil {
+			return err
+		}
+		fmt.Printf("saved %d form field(s) for %s; next time they are filled in for you\n", len(fields), host)
+	}
+	return nil
+}
+
+func runApplyFields(ctx context.Context, s *store.Store, args []string) error {
+	fs := flag.NewFlagSet("apply fields", flag.ContinueOnError)
+	clearSaved := fs.Bool("clear", false, "delete saved form values (all hosts, or --host)")
+	host := fs.String("host", "", "only this host, e.g. www.funda.nl")
+	jsonOut := fs.Bool("json", false, "print saved values as JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *clearSaved {
+		n, err := s.ClearApplyFields(ctx, strings.ToLower(*host))
+		if err != nil {
+			return err
+		}
+		fmt.Printf("deleted %d saved form value(s)\n", n)
+		return nil
+	}
+	all, err := s.ApplyFields(ctx)
+	if err != nil {
+		return err
+	}
+	if *host != "" {
+		all = map[string]map[string]string{strings.ToLower(*host): all[strings.ToLower(*host)]}
+	}
+	if *jsonOut {
+		return writeJSON(all)
+	}
+	hosts := make([]string, 0, len(all))
+	for h, fields := range all {
+		if len(fields) > 0 {
+			hosts = append(hosts, h)
+		}
+	}
+	if len(hosts) == 0 {
+		fmt.Println("no saved form values")
+		return nil
+	}
+	sort.Strings(hosts)
+	for _, h := range hosts {
+		fmt.Println(h)
+		names := make([]string, 0, len(all[h]))
+		for k := range all[h] {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		for _, k := range names {
+			fmt.Printf("  %s = %s\n", k, all[h][k])
+		}
+	}
 	return nil
 }
 

@@ -394,6 +394,9 @@ func runView(ctx context.Context, s *store.Store, args []string) error {
 	fmt.Printf("Source: %s\nID: %s\nAddress: %s\nPostcode: %s\nCity: %s\nType: %s\nPrice: %.0f\nArea: %.0f m²\nBedrooms: %d\nRooms: %d\nEnergy: %s\nStatus: %s\nURL: %s\nFetched: %s\n",
 		l.Source, l.ID, l.Address, model.FormatPostcode(l.PostalCode), l.City, l.TransactionType, l.Price, l.LivingArea,
 		l.Bedrooms, l.Rooms, l.EnergyLabel, l.Status, l.URL, l.FetchedAt)
+	if l.ContactURL != "" {
+		fmt.Printf("Contact: %s\n", l.ContactURL)
+	}
 	{
 		if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
 			fmt.Printf("Service cost: €%.0f\nDeposit: €%.0f\nAvailable: %s\nIncome rule: %s\nRequired annual income: €%.0f\n", d.ServiceCost, d.Deposit, d.AvailableFrom, d.IncomeRule, d.RequiredIncome)

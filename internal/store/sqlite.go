@@ -114,6 +114,8 @@ CREATE TABLE IF NOT EXISTS rental_details (
 		{"rental_details", "drawing_urls", "TEXT"},
 		// Stored normalized (e.g. "3511AB"); filled in when details are fetched.
 		{"listings", "postal_code", "TEXT"},
+		// Contact-form page, when the source has one; used by "apply".
+		{"listings", "contact_url", "TEXT"},
 	} {
 		exists, e := s.columnExists(migration.table, migration.col)
 		if e != nil {
@@ -350,14 +352,15 @@ func (s *Store) UpsertListing(ctx context.Context, l model.Listing) error {
 		return fmt.Errorf("listing %q has empty source", l.ID)
 	}
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO listings(source,id,url,transaction_type,city,address,postal_code,price,living_area,bedrooms,rooms,energy_label,latitude,longitude,status,fetched_at)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+INSERT INTO listings(source,id,url,transaction_type,city,address,postal_code,price,living_area,bedrooms,rooms,energy_label,latitude,longitude,status,fetched_at,contact_url)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(source,id) DO UPDATE SET
  url=excluded.url, transaction_type=excluded.transaction_type, city=excluded.city,
  address=excluded.address, postal_code=excluded.postal_code, price=excluded.price, living_area=excluded.living_area,
  bedrooms=excluded.bedrooms, rooms=excluded.rooms, energy_label=excluded.energy_label,
- latitude=excluded.latitude, longitude=excluded.longitude, status=excluded.status, fetched_at=excluded.fetched_at`,
-		l.Source, l.ID, l.URL, l.TransactionType, l.City, l.Address, model.NormalizePostcode(l.PostalCode), l.Price, l.LivingArea, l.Bedrooms, l.Rooms, l.EnergyLabel, l.Latitude, l.Longitude, l.Status, l.FetchedAt)
+ latitude=excluded.latitude, longitude=excluded.longitude, status=excluded.status, fetched_at=excluded.fetched_at,
+ contact_url=excluded.contact_url`,
+		l.Source, l.ID, l.URL, l.TransactionType, l.City, l.Address, model.NormalizePostcode(l.PostalCode), l.Price, l.LivingArea, l.Bedrooms, l.Rooms, l.EnergyLabel, l.Latitude, l.Longitude, l.Status, l.FetchedAt, l.ContactURL)
 	return err
 }
 
@@ -485,7 +488,7 @@ func (s *Store) Search(ctx context.Context, q SearchQuery) ([]model.Listing, err
 SELECT r.source,r.id,r.url,r.transaction_type,r.city,
  COALESCE(l.address,''),COALESCE(l.postal_code,''),COALESCE(l.price,0),COALESCE(l.living_area,0),
  COALESCE(l.bedrooms,0),COALESCE(l.rooms,0),COALESCE(l.energy_label,''),
- COALESCE(l.latitude,0),COALESCE(l.longitude,0),COALESCE(l.status,''),COALESCE(l.fetched_at,''),
+ COALESCE(l.latitude,0),COALESCE(l.longitude,0),COALESCE(l.status,''),COALESCE(l.fetched_at,''),COALESCE(l.contact_url,''),
  CASE WHEN l.id IS NULL THEN 0 ELSE 1 END,r.last_seen_at
 FROM listing_refs r
 LEFT JOIN listings l ON l.source=r.source AND l.id=r.id
@@ -502,7 +505,7 @@ LIMIT ?`, clause)
 		var l model.Listing
 		var has int
 		var last string
-		if err := rows.Scan(&l.Source, &l.ID, &l.URL, &l.TransactionType, &l.City, &l.Address, &l.PostalCode, &l.Price, &l.LivingArea, &l.Bedrooms, &l.Rooms, &l.EnergyLabel, &l.Latitude, &l.Longitude, &l.Status, &l.FetchedAt, &has, &last); err != nil {
+		if err := rows.Scan(&l.Source, &l.ID, &l.URL, &l.TransactionType, &l.City, &l.Address, &l.PostalCode, &l.Price, &l.LivingArea, &l.Bedrooms, &l.Rooms, &l.EnergyLabel, &l.Latitude, &l.Longitude, &l.Status, &l.FetchedAt, &l.ContactURL, &has, &last); err != nil {
 			return nil, err
 		}
 		l.HasDetails = has != 0

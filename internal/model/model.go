@@ -35,6 +35,9 @@ type Listing struct {
 	Longitude       float64 `json:"longitude"`
 	Status          string  `json:"status"`
 	FetchedAt       string  `json:"fetched_at"`
+	// ContactURL is the page with the listing's contact form, when the
+	// source has one apart from the listing page; empty otherwise.
+	ContactURL string `json:"contact_url,omitempty"`
 
 	// Search metadata. These fields are populated when listings are joined
 	// with listing_refs and are not part of the detail-provider JSON payload.
@@ -207,7 +210,25 @@ func (r *FundaListingResponse) ToListing() Listing {
 		Longitude:       r.Coordinates.Longitude,
 		Status:          normalizeStatus(r.status(), r.OfferingType),
 		FetchedAt:       time.Now().UTC().Format(time.RFC3339),
+		ContactURL:      r.contactURL(),
 	}
+}
+
+// contactURL is Funda's contact form, which takes the numeric global
+// listing ID (not the tiny ID in listing URLs).
+func (r *FundaListingResponse) contactURL() string {
+	id := ""
+	if r.Identifiers.GlobalID > 0 {
+		id = strconv.FormatInt(r.Identifiers.GlobalID, 10)
+	} else if g := strings.TrimSpace(r.Advertising.TargetingOptions.GlobalID); g != "" {
+		if n, err := strconv.ParseInt(g, 10, 64); err == nil && n > 0 {
+			id = strconv.FormatInt(n, 10)
+		}
+	}
+	if id == "" {
+		return ""
+	}
+	return "https://www.funda.nl/makelaar-contact/?listingId=" + id
 }
 
 func (r *FundaListingResponse) postalCode() string {

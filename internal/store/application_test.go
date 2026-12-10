@@ -94,3 +94,31 @@ func TestApplyFields(t *testing.T) {
 		t.Fatalf("left %v", all)
 	}
 }
+
+func TestListingContactURL(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	if err := s.UpsertRefs(ctx, []model.ListingRef{{Source: "funda", ID: "80030648", URL: "https://example.org/l", City: "Utrecht", TransactionType: "rent", FirstSeenAt: now, LastSeenAt: now}}); err != nil {
+		t.Fatal(err)
+	}
+	l := model.Listing{Source: "funda", ID: "80030648", URL: "https://example.org/l", City: "Utrecht", TransactionType: "rent", FetchedAt: now.Format(time.RFC3339), ContactURL: "https://www.funda.nl/makelaar-contact/?listingId=8221649"}
+	if err := s.UpsertListing(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Search(ctx, SearchQuery{ID: "80030648", Source: "funda", Limit: 1})
+	if err != nil || len(got) != 1 || got[0].ContactURL != l.ContactURL {
+		t.Fatalf("Search = %+v, %v", got, err)
+	}
+	l.ContactURL = ""
+	if err := s.UpsertListing(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Search(ctx, SearchQuery{ID: "80030648", Source: "funda", Limit: 1}); got[0].ContactURL != "" {
+		t.Fatalf("update must overwrite contact_url, got %q", got[0].ContactURL)
+	}
+}

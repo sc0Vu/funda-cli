@@ -67,7 +67,7 @@ and migrated in `store.Open`; migrations are **additive only** (new tables,
 | Table | Contents |
 |---|---|
 | `listing_refs` | Discovered listings. Primary key `(source, id)`. |
-| `listings` | Fetched details, including `postal_code` (normalized, e.g. `3511AB`) and `enriched_lastmod`. |
+| `listings` | Fetched details, including `postal_code` (normalized, e.g. `3511AB`), `contact_url` (contact-form page, Funda only) and `enriched_lastmod`. |
 | `rental_details` | MVGM rent conditions, income rule, drawings. |
 | `listing_lifecycle` | Availability status, next check time, generation for reopened listings. See `LISTING_LIFECYCLE.md`. |
 | `notification_jobs`, `notification_events`, `notification_deliveries` | Alert queue and delivery history (older tables kept for compatibility). |

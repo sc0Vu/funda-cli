@@ -14,6 +14,7 @@ import (
 	"github.com/sc0vu/funda-cli/internal/apply"
 	"github.com/sc0vu/funda-cli/internal/browser"
 	"github.com/sc0vu/funda-cli/internal/logging"
+	"github.com/sc0vu/funda-cli/internal/model"
 	"github.com/sc0vu/funda-cli/internal/monitor"
 	"github.com/sc0vu/funda-cli/internal/store"
 )
@@ -50,11 +51,22 @@ func runApply(ctx context.Context, s *store.Store, args []string) error {
 	} else if at != "" {
 		log.Warn("already applied to this listing", "source", l.Source, "id", l.ID, "applied_at", at)
 	}
-	if !l.HasDetails {
-		log.Warn("listing details not fetched yet, so {address} and {price} are empty; run funda fetch first", "source", l.Source, "id", l.ID)
+	if !l.HasDetails || l.ContactURL == "" {
+		// Fetch details now: they fill {address} and {price}, and listings
+		// stored before contact pages were recorded have no ContactURL.
+		ref := model.ListingRef{Source: l.Source, ID: l.ID, URL: l.URL, City: l.City, TransactionType: l.TransactionType}
+		if fresh, err := fetchAndStore(ctx, s, ref, "chrome", 30*time.Second); err != nil {
+			log.Warn("could not refresh listing details; using stored data", "source", l.Source, "id", l.ID, "err", err)
+		} else {
+			l, l.HasDetails = fresh, true
+		}
 	}
 	message := c.Apply.Render(l)
-	fmt.Printf("%s, %s\n%s\n\n%s\n\n", l.Address, l.City, l.URL, message)
+	target := l.URL
+	if l.ContactURL != "" {
+		target = l.ContactURL
+	}
+	fmt.Printf("%s, %s\n%s\n\n%s\n\n", l.Address, l.City, target, message)
 
 	var entered apply.Fields
 	if !*noBrowser {
@@ -70,7 +82,7 @@ func runApply(ctx context.Context, s *store.Store, args []string) error {
 		if err != nil {
 			return err
 		}
-		session, err := browser.Open(ctx, l.URL, profile, browser.Options{
+		session, err := browser.Open(ctx, target, profile, browser.Options{
 			Script:  script,
 			World:   apply.World,
 			Binding: apply.Binding,

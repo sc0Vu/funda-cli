@@ -63,7 +63,8 @@ JSON fields per listing: `source`, `id`, `url`, `transaction_type` (`rent`,
 `buy`, `newbuild`), `city`, `address`,
 `postal_code` (`3511AB`, empty if unknown), `price` (euros; monthly for
 rent), `living_area` (m²), `bedrooms`, `rooms`, `energy_label`, `latitude`,
-`longitude`, `status`, `fetched_at`, `has_details`; with `--income`:
+`longitude`, `status`, `fetched_at`, `has_details`, `contact_url` (Funda's
+contact-form page, omitted when unknown); with `--income`:
 `required_income`, `eligibility`.
 
 City is the place on the listing, often a suburb: postcodes 1181-1189 are

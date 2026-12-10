@@ -384,9 +384,11 @@ funda apply fields                              # form values remembered per sit
 funda apply fields --clear [--host www.funda.nl]
 ```
 
-`apply` prints the message, then opens the listing in a visible Chrome
-window. When you open the listing's contact form, the window fills empty
-fields: your message in the text box, and name, email and phone by field
+`apply` prints the message, then opens a visible Chrome window: on Funda
+straight at the contact form (`makelaar-contact/?listingId=...`), on other
+sources at the listing page, where you open the contact form yourself. If
+the listing's details are missing or older than this feature, `apply`
+fetches them first. The window fills empty form fields: your message in the text box, and name, email and phone by field
 type and name. It never submits or clicks anything: check the form, complete
 any check the site shows, and send it yourself. Then answer `y` at the prompt
 to record the application. Watches do not alert again on listings you

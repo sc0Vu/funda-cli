@@ -1,0 +1,240 @@
+package api
+
+import (
+	"net/http"
+	"os"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/sc0vu/funda-cli/internal/monitor"
+	"github.com/sc0vu/funda-cli/internal/store"
+)
+
+// MonitorRun is the state of the watch loop running inside `funda serve
+// --watch`. Times are RFC 3339; empty when not yet known.
+type MonitorRun struct {
+	Interval       string `json:"interval"`
+	Notify         bool   `json:"notify"`
+	Cycles         int    `json:"cycles"`
+	CheckRunning   bool   `json:"check_running"`
+	LastStartedAt  string `json:"last_started_at,omitempty"`
+	LastFinishedAt string `json:"last_finished_at,omitempty"`
+	LastDuration   string `json:"last_duration,omitempty"`
+	LastError      string `json:"last_error,omitempty"`
+	NextRunAt      string `json:"next_run_at,omitempty"`
+}
+
+// ProviderRef names a notification destination without its settings.
+type ProviderRef struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
+// WatchInfo is one watch from the monitor config with its alert counts.
+type WatchInfo struct {
+	Name          string         `json:"name"`
+	Source        string         `json:"source"`
+	Category      string         `json:"category"`
+	Cities        []string       `json:"cities"`
+	Postcodes     []string       `json:"postcodes"`
+	MaxPrice      float64        `json:"max_price"`
+	MinArea       float64        `json:"min_area"`
+	MinBedrooms   int            `json:"min_bedrooms"`
+	Notify        []ProviderRef  `json:"notify"`
+	Initialized   bool           `json:"initialized"`
+	Notifications map[string]int `json:"notifications"`
+}
+
+// WatchList is the response of GET /api/v1/watches. Configured is false
+// when serve runs without a monitor config.
+type WatchList struct {
+	Configured bool        `json:"configured"`
+	ConfigPath string      `json:"config_path,omitempty"`
+	Watches    []WatchInfo `json:"watches"`
+}
+
+func (srv Server) listWatches(w http.ResponseWriter, r *http.Request) {
+	out := WatchList{Watches: []WatchInfo{}}
+	if srv.Config == nil {
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	out.Configured, out.ConfigPath = true, srv.ConfigPath
+	counts, err := srv.Store.NotificationCounts(r.Context())
+	if err != nil {
+		srv.internalError(w, r, err)
+		return
+	}
+	for _, wt := range srv.Config.Watches {
+		info := WatchInfo{
+			Name: wt.Name, Source: wt.Source, Category: wt.Category, Cities: wt.Cities,
+			Postcodes: append([]string{}, wt.Postcodes...), MaxPrice: wt.MaxPrice, MinArea: wt.MinArea,
+			MinBedrooms: wt.MinBedrooms, Notify: []ProviderRef{}, Notifications: map[string]int{},
+		}
+		for _, name := range wt.Notify {
+			info.Notify = append(info.Notify, ProviderRef{Name: name, Type: srv.Config.Providers[name].Type})
+		}
+		for status, n := range counts[wt.Name] {
+			info.Notifications[status] = n
+		}
+		if info.Initialized, err = srv.Store.WatchInitialized(r.Context(), wt.Name); err != nil {
+			srv.internalError(w, r, err)
+			return
+		}
+		out.Watches = append(out.Watches, info)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// MatchRow is a listing that currently matches a watch. Baseline listings
+// were known before the watch's first check.
+type MatchRow struct {
+	ListingRow
+	Baseline     bool   `json:"baseline"`
+	AppliedAt    string `json:"applied_at,omitempty"`
+	LastNotified string `json:"last_notified_at,omitempty"`
+}
+
+// maxMatches caps GET /api/v1/watches/{name}/matches.
+const maxMatches = 1000
+
+func (srv Server) watchMatches(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	wt, ok := srv.findWatch(r.PathValue("name"))
+	if !ok {
+		writeError(w, http.StatusNotFound, "unknown watch "+r.PathValue("name"))
+		return
+	}
+	items := []MatchRow{}
+	truncated := false
+	for _, city := range wt.Cities {
+		found, err := srv.Store.Search(ctx, wt.Query(city))
+		if err != nil {
+			srv.internalError(w, r, err)
+			return
+		}
+		for _, l := range found {
+			if !wt.Accepts(l) {
+				continue
+			}
+			_, active, err := srv.Store.ActiveGeneration(ctx, l.Source, l.ID)
+			if err != nil {
+				srv.internalError(w, r, err)
+				return
+			}
+			if !active {
+				continue
+			}
+			if len(items) == maxMatches {
+				truncated = true
+				break
+			}
+			row := MatchRow{ListingRow: ListingRow{Listing: l, HasDetails: l.HasDetails}}
+			if row.Baseline, err = srv.Store.WasBaselineRef(ctx, wt.Name, l.Source, l.ID); err == nil {
+				if row.AppliedAt, err = srv.Store.AppliedAt(ctx, l.Source, l.ID); err == nil {
+					row.LastNotified, err = srv.Store.LastNotified(ctx, wt.Name, l.Source, l.ID)
+				}
+			}
+			if err != nil {
+				srv.internalError(w, r, err)
+				return
+			}
+			items = append(items, row)
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Price < items[j].Price })
+	writeJSON(w, http.StatusOK, map[string]any{"watch": wt.Name, "items": items, "truncated": truncated})
+}
+
+func (srv Server) findWatch(name string) (monitor.Watch, bool) {
+	if srv.Config == nil {
+		return monitor.Watch{}, false
+	}
+	for _, wt := range srv.Config.Watches {
+		if wt.Name == name {
+			return wt, true
+		}
+	}
+	return monitor.Watch{}, false
+}
+
+// NotificationPage is the response of GET /api/v1/notifications.
+type NotificationPage struct {
+	Items      []store.NotificationJob `json:"items"`
+	Limit      int                     `json:"limit"`
+	Offset     int                     `json:"offset"`
+	NextOffset *int                    `json:"next_offset"`
+}
+
+func (srv Server) listNotifications(w http.ResponseWriter, r *http.Request) {
+	v := r.URL.Query()
+	q := store.NotificationQuery{Watch: v.Get("watch"), Status: v.Get("status"), Limit: defaultLimit}
+	switch q.Status {
+	case "", "pending", "sending", "sent", "failed":
+	default:
+		writeError(w, http.StatusBadRequest, "status must be pending, sending, sent or failed")
+		return
+	}
+	var err error
+	if q.Limit, q.Offset, err = paging(v.Get("limit"), v.Get("offset")); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	limit := q.Limit
+	q.Limit++
+	jobs, err := srv.Store.NotificationJobs(r.Context(), q)
+	if err != nil {
+		srv.internalError(w, r, err)
+		return
+	}
+	page := NotificationPage{Items: []store.NotificationJob{}, Limit: limit, Offset: q.Offset}
+	if len(jobs) > limit {
+		jobs = jobs[:limit]
+		next := q.Offset + limit
+		page.NextOffset = &next
+	}
+	for _, j := range jobs {
+		j.LastError = monitor.RedactURLs(j.LastError)
+		page.Items = append(page.Items, j)
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+// MonitorStatus is the response of GET /api/v1/monitor.
+type MonitorStatus struct {
+	Configured  bool            `json:"configured"`
+	ConfigPath  string          `json:"config_path,omitempty"`
+	Interval    string          `json:"interval,omitempty"`
+	Watches     int             `json:"watches"`
+	CheckLock   store.CheckLock `json:"check_lock"`
+	HeartbeatAt string          `json:"heartbeat_at,omitempty"`
+	// InProcess is set when this server runs the watch loop (serve --watch).
+	InProcess *MonitorRun `json:"in_process,omitempty"`
+}
+
+func (srv Server) monitorStatus(w http.ResponseWriter, r *http.Request) {
+	out := MonitorStatus{}
+	if srv.Config != nil {
+		out.Configured, out.ConfigPath = true, srv.ConfigPath
+		out.Interval, out.Watches = srv.Config.Interval, len(srv.Config.Watches)
+	}
+	var err error
+	if out.CheckLock, err = srv.Store.CurrentCheckLock(r.Context()); err != nil {
+		srv.internalError(w, r, err)
+		return
+	}
+	if srv.HeartbeatFile != "" {
+		if b, err := os.ReadFile(srv.HeartbeatFile); err == nil {
+			if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(b))); err == nil {
+				out.HeartbeatAt = t.UTC().Format(time.RFC3339)
+			}
+		}
+	}
+	if srv.Monitor != nil {
+		run := srv.Monitor()
+		run.LastError = monitor.RedactURLs(run.LastError)
+		out.InProcess = &run
+	}
+	writeJSON(w, http.StatusOK, out)
+}

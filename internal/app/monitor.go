@@ -55,19 +55,36 @@ func runMonitor(ctx context.Context, s *store.Store, command string, args []stri
 	if err := s.InitNotifications(); err != nil {
 		return err
 	}
-	run := func() error {
-		if err := checkCycle(ctx, s, c, *noNotify); err != nil {
-			return err
-		}
-		return writeMonitorHeartbeat(os.Getenv("FUNDA_HEALTH_FILE"))
-	}
 	if command == "check" {
-		return run()
+		return runCheck(ctx, s, c, *noNotify)
 	}
+	return watchLoop(ctx, s, c, *path, *noNotify, nil)
+}
+
+// runCheck runs one check cycle and records the heartbeat.
+func runCheck(ctx context.Context, s *store.Store, c monitor.Config, noNotify bool) error {
+	if err := checkCycle(ctx, s, c, noNotify); err != nil {
+		return err
+	}
+	return writeMonitorHeartbeat(os.Getenv("FUNDA_HEALTH_FILE"))
+}
+
+// watchLoop runs a check now and then every c.Interval until ctx ends. A
+// failed cycle is logged and retried on the next tick. rec, if not nil,
+// records each cycle for `serve --watch`.
+func watchLoop(ctx context.Context, s *store.Store, c monitor.Config, path string, noNotify bool, rec *monitorRecorder) error {
 	log := logging.For(ctx, logging.ComponentMonitor)
 	interval, _ := time.ParseDuration(c.Interval)
-	log.Info("watch started", "config", *path, "interval", interval.String(), "watches", len(c.Watches))
-	logCheckErr(log, run())
+	log.Info("watch started", "config", path, "interval", interval.String(), "watches", len(c.Watches))
+	// cycle runs one check; nextTick is when the ticker fires next.
+	cycle := func(nextTick func() time.Time) {
+		rec.started()
+		err := runCheck(ctx, s, c, noNotify)
+		rec.finished(err, nextTick())
+		logCheckErr(log, err)
+	}
+	// The ticker starts after the first check, as it always has.
+	cycle(func() time.Time { return time.Now().Add(interval) })
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -75,8 +92,14 @@ func runMonitor(ctx context.Context, s *store.Store, command string, args []stri
 		case <-ctx.Done():
 			log.Info("watch stopped")
 			return nil
-		case <-ticker.C:
-			logCheckErr(log, run())
+		case t := <-ticker.C:
+			cycle(func() time.Time {
+				next := t.Add(interval)
+				for !next.After(time.Now()) {
+					next = next.Add(interval) // a slow check skips ticks
+				}
+				return next
+			})
 		}
 	}
 }
@@ -238,7 +261,7 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 		// Query all matching listings; use fetched_at to exclude stale records.
 		var listings []model.Listing
 		for _, city := range w.Cities {
-			found, err := s.Search(ctx, store.SearchQuery{Source: w.Source, City: city, Postcodes: w.Postcodes, Category: w.Category, MaxPrice: w.MaxPrice, MinArea: w.MinArea, Fetched: true, Limit: 100000})
+			found, err := s.Search(ctx, w.Query(city))
 			if err != nil {
 				return err
 			}
@@ -253,7 +276,7 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 			if !active {
 				continue
 			}
-			if l.Price <= 0 || l.LivingArea <= 0 && w.MinArea > 0 || l.Bedrooms < w.MinBedrooms {
+			if !w.Accepts(l) {
 				continue
 			}
 			// Suppress only references known before the first scan. New

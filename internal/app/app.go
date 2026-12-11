@@ -535,7 +535,9 @@ Commands:
   funda enrich  --source NAME --city utrecht --limit 25
   funda search  --source all|NAME  [--city utrecht] [--postcode 3511,3512AB] [--category rent] [--unfetched|--fetched] [--max-price 2000] [--min-area 50] [--json]
   funda view    [--source NAME] [--map] [--json] <listing-id>
-  funda serve   [--addr 127.0.0.1:8787]  web UI and JSON API on localhost (no authentication)
+  funda serve   [--addr 127.0.0.1:8787] [--config monitor.yaml] [--watch [--no-notify]]
+                                       web UI and JSON API on localhost (no authentication);
+                                       --watch also runs the monitor loop
   funda apply   [--config monitor.json] [--source NAME] [--no-browser] <listing-id>
                                        fill a listing's contact form in Chrome; you send it
   funda apply list [--json]            listings you applied to

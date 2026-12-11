@@ -20,6 +20,7 @@ import (
 
 	"github.com/sc0vu/funda-cli/internal/logging"
 	"github.com/sc0vu/funda-cli/internal/model"
+	"github.com/sc0vu/funda-cli/internal/monitor"
 	"github.com/sc0vu/funda-cli/internal/sources"
 	"github.com/sc0vu/funda-cli/internal/store"
 )
@@ -35,6 +36,14 @@ const (
 // Server answers API requests from one store.
 type Server struct {
 	Store *store.Store
+	// Config is the monitor config, or nil when serve runs without one;
+	// watch endpoints then report configured=false.
+	Config     *monitor.Config
+	ConfigPath string
+	// HeartbeatFile is FUNDA_HEALTH_FILE, read for the last successful check.
+	HeartbeatFile string
+	// Monitor reports the in-process watch loop; nil without serve --watch.
+	Monitor func() MonitorRun
 }
 
 // Handler returns the HTTP handler for the API (under /api/v1/) and the UI
@@ -45,6 +54,10 @@ func (srv Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/listings/{source}/{id}", srv.getListing)
 	mux.HandleFunc("GET /api/v1/sources", srv.listSources)
 	mux.HandleFunc("GET /api/v1/cities", srv.listCities)
+	mux.HandleFunc("GET /api/v1/watches", srv.listWatches)
+	mux.HandleFunc("GET /api/v1/watches/{name}/matches", srv.watchMatches)
+	mux.HandleFunc("GET /api/v1/notifications", srv.listNotifications)
+	mux.HandleFunc("GET /api/v1/monitor", srv.monitorStatus)
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown API endpoint")
 	})
@@ -169,26 +182,13 @@ func parseSearch(r *http.Request) (store.SearchQuery, error) {
 			return q, err
 		}
 	}
-	for _, f := range []struct {
-		name string
-		dst  *int
-		max  int
-	}{{"min_bedrooms", &q.MinBedrooms, 0}, {"limit", &q.Limit, maxLimit}, {"offset", &q.Offset, 0}} {
-		raw := v.Get(f.name)
-		if raw == "" {
-			continue
+	if raw := v.Get("min_bedrooms"); raw != "" {
+		if q.MinBedrooms, err = strconv.Atoi(raw); err != nil || q.MinBedrooms < 0 {
+			return q, fmt.Errorf("min_bedrooms must be a whole number of 0 or more")
 		}
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 0 {
-			return q, fmt.Errorf("%s must be a whole number of 0 or more", f.name)
-		}
-		if f.max > 0 && n > f.max {
-			return q, fmt.Errorf("%s must be at most %d", f.name, f.max)
-		}
-		*f.dst = n
 	}
-	if q.Limit == 0 {
-		q.Limit = defaultLimit
+	if q.Limit, q.Offset, err = paging(v.Get("limit"), v.Get("offset")); err != nil {
+		return q, err
 	}
 	switch v.Get("details") {
 	case "", "any":
@@ -203,6 +203,27 @@ func parseSearch(r *http.Request) (store.SearchQuery, error) {
 		return q, fmt.Errorf("details=unfetched cannot be combined with postcode, price, area or bedroom filters: those are only known after fetching details")
 	}
 	return q, nil
+}
+
+// paging parses limit (default 50, at most 500) and offset (default 0).
+func paging(rawLimit, rawOffset string) (limit, offset int, err error) {
+	limit = defaultLimit
+	if rawLimit != "" {
+		limit, err = strconv.Atoi(rawLimit)
+		if err != nil || limit < 0 || limit > maxLimit {
+			return 0, 0, fmt.Errorf("limit must be a whole number from 1 to %d", maxLimit)
+		}
+		if limit == 0 {
+			limit = defaultLimit
+		}
+	}
+	if rawOffset != "" {
+		offset, err = strconv.Atoi(rawOffset)
+		if err != nil || offset < 0 {
+			return 0, 0, fmt.Errorf("offset must be a whole number of 0 or more")
+		}
+	}
+	return limit, offset, nil
 }
 
 func floatParam(raw, name string) (float64, error) {

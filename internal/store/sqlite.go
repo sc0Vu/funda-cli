@@ -173,6 +173,7 @@ func (s *Store) initLifecycle() error {
 	}
 	_, err = s.db.Exec(`CREATE TABLE IF NOT EXISTS monitor_check_lock (id INTEGER PRIMARY KEY CHECK(id=1), owner TEXT NOT NULL, expires_at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS watch_baseline_refs (watch_name TEXT NOT NULL, source TEXT NOT NULL, listing_id TEXT NOT NULL, PRIMARY KEY(watch_name,source,listing_id));
+ CREATE TABLE IF NOT EXISTS monitor_watches (name TEXT PRIMARY KEY,initialized_at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS notification_jobs (
  watch_name TEXT NOT NULL,source TEXT NOT NULL,listing_id TEXT NOT NULL,provider TEXT NOT NULL,
  generation INTEGER NOT NULL,event_type TEXT NOT NULL, event_key TEXT NOT NULL,

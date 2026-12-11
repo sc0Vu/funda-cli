@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/sc0vu/funda-cli/internal/api"
 	"github.com/sc0vu/funda-cli/internal/model"
+	"github.com/sc0vu/funda-cli/internal/monitor"
 	"github.com/sc0vu/funda-cli/internal/store"
 )
 
@@ -53,7 +57,7 @@ func TestServeMatchesSearchJSON(t *testing.T) {
 	}
 	urlc := make(chan string, 1)
 	done := make(chan error, 1)
-	go func() { done <- serve(srvCtx, s, ln, func(u string) { urlc <- u }) }()
+	go func() { done <- serve(srvCtx, api.Server{Store: s}, ln, func(u string) { urlc <- u }) }()
 	base := <-urlc
 
 	res, err := http.Get(base + "/api/v1/listings?city=utrecht")
@@ -91,7 +95,87 @@ func TestServeDefaults(t *testing.T) {
 	if isLoopback(&net.TCPAddr{IP: net.IPv4zero}) || !isLoopback(&net.TCPAddr{IP: net.IPv6loopback}) {
 		t.Fatal("isLoopback misclassifies addresses")
 	}
-	if err := runServe(context.Background(), nil, []string{"extra"}); err == nil {
-		t.Fatal("serve with arguments should fail")
+}
+
+// TestWatchLoopRecordsCycles runs the watch loop with no watches (so no
+// network) and checks what serve --watch reports.
+func TestWatchLoopRecordsCycles(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	heartbeat := filepath.Join(t.TempDir(), "heartbeat")
+	t.Setenv("FUNDA_HEALTH_FILE", heartbeat)
+	if err := s.InitNotifications(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	rec := &monitorRecorder{run: api.MonitorRun{Interval: "10m", Notify: true}}
+	done := make(chan error, 1)
+	before := time.Now()
+	go func() { done <- watchLoop(ctx, s, monitor.Config{Interval: "10m"}, "test.yaml", false, rec) }()
+	deadline := time.After(5 * time.Second)
+	for rec.snapshot().Cycles == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("no cycle recorded")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	run := rec.snapshot()
+	if run.CheckRunning || run.LastError != "" || run.LastStartedAt == "" || run.LastFinishedAt == "" || run.LastDuration == "" {
+		t.Fatalf("run: %+v", run)
+	}
+	next, err := time.Parse(time.RFC3339, run.NextRunAt)
+	if err != nil || next.Before(before.Add(9*time.Minute)) {
+		t.Fatalf("next run %q: %v", run.NextRunAt, err)
+	}
+	if _, err := os.Stat(heartbeat); err != nil {
+		t.Fatalf("heartbeat not written: %v", err)
+	}
+
+	// A cycle that cannot take the lock is recorded as an error.
+	if ok, err := s.AcquireCheckLock(context.Background(), "other", time.Hour); err != nil || !ok {
+		t.Fatal("lock", ok, err)
+	}
+	rec.started()
+	rec.finished(runCheck(context.Background(), s, monitor.Config{}, false), time.Now())
+	if got := rec.snapshot(); got.Cycles != 2 || got.LastError != errCheckRunning.Error() {
+		t.Fatalf("locked run: %+v", got)
+	}
+	var nilRec *monitorRecorder
+	nilRec.started()
+	nilRec.finished(nil, time.Now()) // must not panic
+}
+
+func TestServeFlags(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	for _, args := range [][]string{
+		{"extra"},
+		{"--no-notify"},
+		{"--config", missing},
+		{"--watch", "--config", missing},
+	} {
+		if err := runServe(ctx, s, args); err == nil {
+			t.Errorf("%v: expected an error", args)
+		}
+	}
+	bad := filepath.Join(t.TempDir(), "bad.yaml")
+	if err := os.WriteFile(bad, []byte("watches: [{name: x}]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runServe(ctx, s, []string{"--config", bad}); err == nil || !strings.Contains(err.Error(), "bad.yaml") {
+		t.Errorf("invalid config: %v", err)
 	}
 }

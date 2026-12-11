@@ -40,7 +40,7 @@ All HTTP to listing sources goes through `internal/client`, which wraps
 | `cmd/funda` | CLI entry point, `version`, `health` subcommand and optional HTTP health server. |
 | `cmd/funda-wasm` | WebAssembly entry point; exposes `fundaExec` to `site/demo.js`. |
 | `internal/app` | Command parsing and orchestration for every subcommand, including the monitor cycle (`monitor.go`) and games (`game.go`). |
-| `internal/api` | `funda serve`: read-only JSON API under `/api/v1/` and the web UI (`ui/`, plain JS plus vendored Leaflet, embedded in the binary). No authentication; one middleware wraps every request. |
+| `internal/api` | `funda serve`: read-only JSON API under `/api/v1/` (listings, watches and their matches, alert history, monitor state) and the web UI (`ui/`, plain JS plus vendored Leaflet, embedded in the binary). No authentication; one middleware wraps every request. `serve --watch` runs `watchLoop` from `internal/app` in a goroutine and reports it through `Server.Monitor`. |
 | `internal/model` | Shared types (`Listing`, `ListingRef`, `RentalDetails`), Funda JSON response parsing, postcode parsing/matching. No internal imports. |
 | `internal/store` | SQLite access (`modernc.org/sqlite`): schema, additive migrations, search, lifecycle, notification jobs, check lock, recorded applications and remembered form values (`apply_fields`). |
 | `internal/sources` | Source registry: the `Source` interface (`Sync`, `Fetch`, categories, city-scoped or nationwide) and adapters for Funda and MVGM. Every command and the monitor look sources up here. |
@@ -79,7 +79,9 @@ and migrated in `store.Open`; migrations are **additive only** (new tables,
 ## Monitor cycle
 
 `checkCycle` in `internal/app/monitor.go`, run once by `check` and on an
-interval by `watch`:
+interval by `watch` and `serve --watch` (both through `watchLoop`). Watch
+filters come from `monitor.Watch.Query` and `Watch.Accepts`, which the API's
+match list uses too:
 
 1. Take the check lock.
 2. For watches not yet initialized, baseline the listings already known in

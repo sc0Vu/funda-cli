@@ -203,6 +203,7 @@ database:
 ```bash
 ./funda serve                      # http://127.0.0.1:8787
 ./funda serve --addr 127.0.0.1:9000
+./funda serve --config monitor.yaml --watch   # also run the monitor
 ```
 
 The UI lists listings with filters (source, category, city, postcode areas,
@@ -211,10 +212,17 @@ page with rental conditions, monitor lifecycle, price drops and when you
 applied. Map tiles load from OpenStreetMap; everything else is served from the
 binary.
 
+With a monitor config (`--config`, or the default `$FUNDA_CONFIG` /
+`./monitor.{json,yaml,yml}` when present) the UI also shows your watches,
+the active listings each one matches now, the alert history and the
+monitor's state. `--watch` runs the same loop as `funda watch` inside the
+server (`--no-notify` turns alerts off); without it, run `funda watch`
+separately: SQLite and the check lock handle both at once.
+
 The server is for personal use: it has **no authentication**, so it listens
 on localhost by default and logs a warning if `--addr` is not a loopback
-address. Run `funda watch` next to it to keep the data fresh; SQLite and the
-check lock handle both running at once.
+address. It never returns notification credentials or provider settings,
+and URLs in stored send errors are replaced with `<url>`.
 
 | Endpoint | Returns |
 |---|---|
@@ -222,6 +230,10 @@ check lock handle both running at once.
 | `GET /api/v1/listings/{source}/{id}` | One listing plus `first_seen_at`, `last_seen_at`, `rental_details`, `lifecycle`, `price_drops` and `applied_at`. |
 | `GET /api/v1/sources` | Registered sources with their categories. |
 | `GET /api/v1/cities` | Cities with their number of known listings. |
+| `GET /api/v1/watches` | `{"configured", "config_path", "watches": [...]}`: each watch's filters, providers (name and type only), whether it is initialized, and alert counts by status. |
+| `GET /api/v1/watches/{name}/matches` | Active listings that pass the watch's filters now, with `baseline`, `applied_at` and `last_notified_at` (at most 1000, `truncated` says if more). |
+| `GET /api/v1/notifications` | Alert history, newest first: `watch`, `provider`, `event_type` (`new_match`, `reopened`, `price_drop`), `status`, `attempts`, `last_error` and the listing. Query parameters: `watch`, `status` (`pending`, `sending`, `sent`, `failed`), `limit`, `offset`. |
+| `GET /api/v1/monitor` | Config, check lock, last heartbeat (`FUNDA_HEALTH_FILE`), and with `--watch` the loop's last and next check. |
 
 Errors are JSON `{"error": "..."}` with status 400 (bad filter) or 404.
 

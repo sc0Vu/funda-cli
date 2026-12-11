@@ -74,7 +74,10 @@ JSON API (no authentication; keep it on localhost). `GET
 `min_bedrooms`, `details=fetched|unfetched`, `limit`, `offset`) and returns
 `{"items": [...], "next_offset": N|null}` with the JSON fields above.
 `GET /api/v1/listings/{source}/{id}` adds `rental_details`, `lifecycle`,
-`price_drops` and `applied_at`.
+`price_drops` and `applied_at`. With `--config monitor.yaml` it also serves
+`/api/v1/watches`, `/api/v1/watches/{name}/matches`,
+`/api/v1/notifications` (`watch`, `status`, `limit`, `offset`) and
+`/api/v1/monitor`; `--watch` runs the monitor loop in the same process.
 
 City is the place on the listing, often a suburb: postcodes 1181-1189 are
 `amstelveen`, not `amsterdam`. Combine `--postcode` without `--city` when

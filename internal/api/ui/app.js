@@ -100,16 +100,174 @@ function setListHash(params) {
   location.hash = "#/" + (params.toString() ? "?" + params : "");
 }
 
+// routeGen changes on every navigation so timers of an old page stop.
+let routeGen = 0;
+
 async function route() {
   clearMap();
+  const gen = ++routeGen;
   const { path, params } = parseHash();
-  const m = path.match(/^\/listing\/([^/]+)\/(.+)$/);
+  const listing = path.match(/^\/listing\/([^/]+)\/(.+)$/);
+  const watch = path.match(/^\/watches\/(.+)$/);
+  const section = listing ? "listings" : (path.match(/^\/(watches|notifications|monitor)/) || [, "listings"])[1];
+  for (const a of document.querySelectorAll("nav.main a")) a.setAttribute("aria-current", a.dataset.section === section ? "page" : "false");
   try {
-    if (m) await renderDetail(decodeURIComponent(m[1]), decodeURIComponent(m[2]));
+    if (listing) await renderDetail(decodeURIComponent(listing[1]), decodeURIComponent(listing[2]));
+    else if (watch) await renderWatch(decodeURIComponent(watch[1]));
+    else if (path === "/watches") await renderWatches();
+    else if (path === "/notifications") await renderNotifications(params);
+    else if (path === "/monitor") await renderMonitor(gen);
     else await renderList(params);
   } catch (err) {
-    app.replaceChildren(h("div", { class: "error" }, err.message));
+    if (gen === routeGen) app.replaceChildren(h("div", { class: "error" }, err.message));
   }
+}
+
+const dl = (rows) => h("dl", {}, rows.filter(Boolean).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+const badge = (text, kind) => h("span", { class: "badge" + (kind ? " " + kind : "") }, text);
+const notConfigured = () => h("div", { class: "empty" },
+  "No monitor config loaded. Start the server with ", h("code", {}, "funda serve --config monitor.yaml"),
+  " (add ", h("code", {}, "--watch"), " to also run the monitor).");
+
+function watchFilters(w) {
+  return [
+    ["Source", w.source], ["Category", w.category], ["Cities", w.cities.join(", ")],
+    w.postcodes.length && ["Postcodes", w.postcodes.join(", ")],
+    ["Max price", w.max_price > 0 ? fmtPrice(w.max_price) : "any"],
+    ["Min area", w.min_area > 0 ? fmtArea(w.min_area) : "any"],
+    ["Min bedrooms", w.min_bedrooms || "any"],
+    ["Notify", w.notify.map((p) => p.name + " (" + p.type + ")").join(", ") || "nobody"],
+  ];
+}
+
+function countBadges(counts) {
+  const kinds = { sent: "good", failed: "bad", pending: "warn", sending: "warn" };
+  const keys = Object.keys(counts).sort();
+  if (!keys.length) return badge("no alerts yet");
+  return keys.map((k) => [badge(counts[k] + " " + k, kinds[k]), " "]);
+}
+
+async function renderWatches() {
+  app.replaceChildren(h("div", { class: "empty" }, "Loading…"));
+  const list = await api("watches");
+  if (!list.configured) return app.replaceChildren(notConfigured());
+  if (!list.watches.length) return app.replaceChildren(h("div", { class: "empty" }, "The config at ", h("code", {}, list.config_path), " has no watches."));
+  app.replaceChildren(
+    h("p", { class: "muted" }, "Watches from ", h("code", {}, list.config_path)),
+    h("div", { class: "grid" }, list.watches.map((w) => h("div", { class: "card" },
+      h("h2", {}, h("a", { href: "#/watches/" + encodeURIComponent(w.name) }, w.name)),
+      h("p", {}, w.initialized ? badge("initialized", "good") : badge("not checked yet", "warn"), " ", countBadges(w.notifications)),
+      dl(watchFilters(w)),
+      h("div", { class: "links" },
+        h("a", { href: "#/watches/" + encodeURIComponent(w.name) }, "Current matches →"),
+        h("a", { href: "#/notifications?watch=" + encodeURIComponent(w.name) }, "Alerts →"))))));
+}
+
+async function renderWatch(name) {
+  app.replaceChildren(h("div", { class: "empty" }, "Loading…"));
+  const [list, matches] = await Promise.all([api("watches"), api("watches/" + encodeURIComponent(name) + "/matches")]);
+  const w = list.watches.find((x) => x.name === name);
+  const head = h("div", { class: "card" },
+    h("p", {}, h("a", { href: "#/watches" }, "← All watches")),
+    h("h2", {}, name), dl(watchFilters(w)),
+    h("p", { class: "muted" }, "Active listings that pass the filters now. Baseline: known before the watch's first check. Applied listings get no more alerts."));
+  if (!matches.items.length) {
+    return app.replaceChildren(head, h("div", { class: "empty" }, "No active listings match this watch right now."));
+  }
+  const table = listTable(matches.items, [
+    { title: "Alerts", cell: (m) => [
+      m.applied_at ? badge("applied", "good") : m.last_notified_at ? badge("alerted", "good") : badge("not alerted", "warn"),
+      m.baseline && [" ", badge("baseline")]] },
+    { title: "Last alert", cell: (m) => (m.last_notified_at ? fmtDate(m.last_notified_at) : "–") },
+  ]);
+  const mapEl = h("div", { class: "map small" });
+  app.replaceChildren(head,
+    h("p", { class: "muted" }, matches.items.length + " match(es)" + (matches.truncated ? ", showing the first " + matches.items.length : "")),
+    table, h("div", { class: "card" }, h("h3", {}, "Map"), mapEl));
+  drawMap(mapEl, matches.items);
+}
+
+function eventLabel(j) {
+  if (j.event_type === "price_drop") {
+    const [from, to] = j.event_key.split("-to-").map(Number);
+    return "price drop " + fmtPrice(from) + " → " + fmtPrice(to);
+  }
+  return j.event_type.replace("_", " ");
+}
+
+async function renderNotifications(params) {
+  app.replaceChildren(h("div", { class: "empty" }, "Loading…"));
+  const query = new URLSearchParams();
+  for (const k of ["watch", "status", "limit", "offset"]) if (params.get(k)) query.set(k, params.get(k));
+  const [list, page] = await Promise.all([api("watches"), api("notifications?" + query)]);
+  const setParams = (next) => {
+    for (const [k, v] of [...next]) if (!v) next.delete(k);
+    location.hash = "#/notifications" + (next.toString() ? "?" + next : "");
+  };
+  const select = (name, options) => {
+    const el = h("select", { name, onchange: () => { const next = new URLSearchParams(params); next.set(name, el.value); next.delete("offset"); setParams(next); } },
+      options.map(([v, label]) => h("option", { value: v }, label)));
+    el.value = params.get(name) || "";
+    return el;
+  };
+  const bar = h("div", { class: "toolbar" },
+    h("div", { class: "tabs" },
+      select("watch", [["", "All watches"], ...list.watches.map((w) => [w.name, w.name])]),
+      select("status", [["", "Any status"], ["sent", "Sent"], ["failed", "Failed"], ["pending", "Pending"], ["sending", "Sending"]])),
+    h("span", { class: "muted" }, page.items.length ? `Showing ${page.offset + 1}–${page.offset + page.items.length}` : ""));
+  if (!page.items.length) return app.replaceChildren(bar, h("div", { class: "empty" }, "No alerts yet."));
+  const kinds = { sent: "good", failed: "bad", pending: "warn", sending: "warn" };
+  const rows = page.items.map((j) => h("tr", {},
+    h("td", {}, fmtDate(j.created_at)),
+    h("td", {}, j.watch),
+    h("td", {}, j.provider),
+    h("td", {}, eventLabel(j)),
+    h("td", { class: "addr" }, h("a", { href: detailHref({ source: j.source, id: j.listing_id }) }, j.address || j.listing_id), " ", h("span", { class: "muted" }, j.city)),
+    h("td", { class: "num" }, fmtPrice(j.price)),
+    h("td", {}, badge(j.status, kinds[j.status])),
+    h("td", { class: "num" }, j.attempts),
+    h("td", { class: "err", title: j.last_error || "" }, j.last_error || "")));
+  const goto = (off) => () => { const next = new URLSearchParams(params); next.set("offset", String(off)); setParams(next); };
+  app.replaceChildren(bar,
+    h("table", {}, h("thead", {}, h("tr", {}, ["Queued", "Watch", "Provider", "Event", "Listing", "Price", "Status", "Tries", "Error"].map((t) => h("th", {}, t)))), h("tbody", {}, rows)),
+    h("div", { class: "pager" },
+      h("button", { disabled: page.offset === 0, onclick: goto(Math.max(0, page.offset - page.limit)) }, "← Newer"),
+      h("button", { disabled: page.next_offset === null, onclick: page.next_offset !== null ? goto(page.next_offset) : undefined }, "Older →")));
+}
+
+async function renderMonitor(gen) {
+  const st = await api("monitor");
+  if (gen !== routeGen) return;
+  const cards = [];
+  cards.push(h("div", { class: "card" }, h("h3", {}, "Monitor"),
+    !st.configured && notConfigured(),
+    dl([
+      st.configured && ["Config", h("code", {}, st.config_path)],
+      st.configured && ["Interval", st.interval],
+      st.configured && ["Watches", st.watches],
+      ["Check lock", st.check_lock.held ? [badge("a check is running", "warn"), " until " + fmtDate(st.check_lock.expires_at)] : badge("free")],
+      st.heartbeat_at && ["Last successful check", fmtDate(st.heartbeat_at)],
+    ])));
+  const run = st.in_process;
+  if (run) {
+    cards.push(h("div", { class: "card" }, h("h3", {}, "Watch loop in this server"),
+      dl([
+        ["State", run.check_running ? badge("checking now", "warn") : badge("waiting", "good")],
+        ["Alerts", run.notify ? "sent" : "off (--no-notify)"],
+        ["Checks run", run.cycles],
+        ["Last started", fmtDate(run.last_started_at)],
+        ["Last finished", fmtDate(run.last_finished_at)],
+        run.last_duration && ["Last duration", run.last_duration],
+        ["Last result", run.cycles ? (run.last_error ? h("span", { class: "err" }, run.last_error) : badge("ok", "good")) : "–"],
+        ["Next check", fmtDate(run.next_run_at)],
+      ])));
+  } else {
+    cards.push(h("div", { class: "card" }, h("h3", {}, "Watch loop"),
+      h("p", { class: "muted" }, "This server does not run the monitor. Start it with ", h("code", {}, "funda serve --watch"),
+        ", or run ", h("code", {}, "funda watch"), " separately; the check lock above shows when it is working.")));
+  }
+  app.replaceChildren(h("div", { class: "grid" }, cards), h("p", { class: "muted" }, "Refreshes every 10 seconds."));
+  setTimeout(() => { if (gen === routeGen) renderMonitor(gen).catch(() => {}); }, 10000);
 }
 
 async function renderList(params) {
@@ -182,7 +340,8 @@ function filterForm(params) {
   return form;
 }
 
-function listTable(items) {
+// listTable renders listings; extra adds columns as {title, cell(l)}.
+function listTable(items, extra = []) {
   const rows = items.map((l) => h("tr", { onclick: () => (location.hash = detailHref(l)) },
     h("td", {}, l.source),
     h("td", { class: "addr", title: title(l) }, h("a", { href: detailHref(l), onclick: (e) => e.stopPropagation() }, title(l))),
@@ -193,10 +352,12 @@ function listTable(items) {
     h("td", { class: "num" }, fmtArea(l.living_area)),
     h("td", { class: "num" }, l.bedrooms || "–"),
     h("td", {}, l.energy_label || "–"),
-    h("td", {}, l.has_details ? statusBadge(l.status) || "" : h("span", { class: "badge" }, "not fetched"))));
+    h("td", {}, l.has_details ? statusBadge(l.status) || "" : h("span", { class: "badge" }, "not fetched")),
+    extra.map((c) => h("td", {}, c.cell(l)))));
   return h("table", {},
     h("thead", {}, h("tr", {}, ["Source", "Address", "City", "Postcode", "Type"].map((t) => h("th", {}, t)),
-      ["Price", "Area", "Bed"].map((t) => h("th", { class: "num" }, t)), h("th", {}, "Energy"), h("th", {}, "Status"))),
+      ["Price", "Area", "Bed"].map((t) => h("th", { class: "num" }, t)), h("th", {}, "Energy"), h("th", {}, "Status"),
+      extra.map((c) => h("th", {}, c.title)))),
     h("tbody", {}, rows));
 }
 

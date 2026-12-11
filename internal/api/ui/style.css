@@ -9,6 +9,14 @@ a:hover{text-decoration:underline}
 .brand:hover{text-decoration:none}
 .brand-mark{display:grid;place-items:center;width:26px;height:26px;border:2px solid var(--accent);border-radius:7px;color:var(--accent);font-size:16px}
 #app{padding:16px 20px}
+nav.main{display:flex;gap:4px;margin-right:auto;margin-left:24px}
+nav.main a{color:var(--muted);padding:6px 10px;border-radius:6px}
+nav.main a:hover{color:var(--text);text-decoration:none;background:#18222a}
+nav.main a[aria-current="page"]{color:var(--accent);background:#18222a}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px;align-items:start}
+.grid .card+.card{margin-top:0}
+td.err{max-width:320px;overflow:hidden;text-overflow:ellipsis;color:var(--bad)}
+.err{color:var(--bad);overflow-wrap:anywhere}
 .layout{display:grid;grid-template-columns:240px 1fr;gap:20px;align-items:start}
 .filters{display:flex;flex-direction:column;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;position:sticky;top:12px}
 .filters label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}

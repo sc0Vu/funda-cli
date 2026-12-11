@@ -25,7 +25,7 @@ cross-compiles to Linux, macOS and Windows and to WebAssembly for the site demo.
    rental conditions into `rental_details`). Both produce `model.Listing`
    rows in `listings`. Details such as price, area and postcode only exist
    after this step.
-3. **Local use**. `search`, `view`, `map` and the games read SQLite only.
+3. **Local use**. `search`, `view`, `map`, `serve` and the games read SQLite only.
    `map`/`view --map` render OpenStreetMap data from Overpass
    (`internal/termmap`).
 4. **Monitoring** (`funda check`, `funda watch`). See below.
@@ -40,6 +40,7 @@ All HTTP to listing sources goes through `internal/client`, which wraps
 | `cmd/funda` | CLI entry point, `version`, `health` subcommand and optional HTTP health server. |
 | `cmd/funda-wasm` | WebAssembly entry point; exposes `fundaExec` to `site/demo.js`. |
 | `internal/app` | Command parsing and orchestration for every subcommand, including the monitor cycle (`monitor.go`) and games (`game.go`). |
+| `internal/api` | `funda serve`: read-only JSON API under `/api/v1/` and the web UI (`ui/`, plain JS plus vendored Leaflet, embedded in the binary). No authentication; one middleware wraps every request. |
 | `internal/model` | Shared types (`Listing`, `ListingRef`, `RentalDetails`), Funda JSON response parsing, postcode parsing/matching. No internal imports. |
 | `internal/store` | SQLite access (`modernc.org/sqlite`): schema, additive migrations, search, lifecycle, notification jobs, check lock, recorded applications and remembered form values (`apply_fields`). |
 | `internal/sources` | Source registry: the `Source` interface (`Sync`, `Fetch`, categories, city-scoped or nationwide) and adapters for Funda and MVGM. Every command and the monitor look sources up here. |

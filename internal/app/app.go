@@ -52,6 +52,8 @@ func (a App) Run(ctx context.Context, args []string) error {
 		return runEnrich(ctx, s, args[1:])
 	case "search":
 		return runSearch(ctx, s, args[1:])
+	case "serve":
+		return runServe(ctx, s, args[1:])
 	case "view":
 		return runView(ctx, s, args[1:])
 	case "map":
@@ -497,20 +499,7 @@ func sourceHelp(withAll bool) string {
 	return strings.Join(keys, ", ")
 }
 
-func normalizeCategory(v string) string {
-	switch strings.ToLower(v) {
-	case "huur", "rent":
-		return "rent"
-	case "koop", "buy":
-		return "buy"
-	case "nieuwbouw", "newbuild":
-		return "newbuild"
-	case "all":
-		return "all"
-	default:
-		return strings.ToLower(v)
-	}
-}
+func normalizeCategory(v string) string { return model.NormalizeCategory(v) }
 
 func truncate(v string, max int) string {
 	if len(v) <= max {
@@ -546,6 +535,7 @@ Commands:
   funda enrich  --source NAME --city utrecht --limit 25
   funda search  --source all|NAME  [--city utrecht] [--postcode 3511,3512AB] [--category rent] [--unfetched|--fetched] [--max-price 2000] [--min-area 50] [--json]
   funda view    [--source NAME] [--map] [--json] <listing-id>
+  funda serve   [--addr 127.0.0.1:8787]  web UI and JSON API on localhost (no authentication)
   funda apply   [--config monitor.json] [--source NAME] [--no-browser] <listing-id>
                                        fill a listing's contact form in Chrome; you send it
   funda apply list [--json]            listings you applied to

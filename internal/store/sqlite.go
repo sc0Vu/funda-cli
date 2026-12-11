@@ -421,9 +421,14 @@ type SearchQuery struct {
 	// fetched details have no postcode and never match.
 	Postcodes []string
 	Category  string
+	MinPrice  float64
 	MaxPrice  float64
 	MinArea   float64
-	Limit     int
+	// MinBedrooms keeps listings with at least this many bedrooms.
+	MinBedrooms int
+	Limit       int
+	// Offset skips this many results, for paging.
+	Offset    int
 	Fetched   bool
 	Unfetched bool
 }
@@ -461,6 +466,10 @@ func (s *Store) Search(ctx context.Context, q SearchQuery) ([]model.Listing, err
 		}
 		where = append(where, "("+strings.Join(ors, " OR ")+")")
 	}
+	if q.MinPrice > 0 {
+		where = append(where, "l.price >= ?")
+		args = append(args, q.MinPrice)
+	}
 	if q.MaxPrice > 0 {
 		where = append(where, "l.price > 0 AND l.price <= ?")
 		args = append(args, q.MaxPrice)
@@ -468,6 +477,10 @@ func (s *Store) Search(ctx context.Context, q SearchQuery) ([]model.Listing, err
 	if q.MinArea > 0 {
 		where = append(where, "l.living_area >= ?")
 		args = append(args, q.MinArea)
+	}
+	if q.MinBedrooms > 0 {
+		where = append(where, "l.bedrooms >= ?")
+		args = append(args, q.MinBedrooms)
 	}
 	if q.Fetched {
 		where = append(where, "l.id IS NOT NULL")
@@ -483,7 +496,11 @@ func (s *Store) Search(ctx context.Context, q SearchQuery) ([]model.Listing, err
 	if limit <= 0 {
 		limit = 50
 	}
-	args = append(args, limit)
+	offset := q.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	args = append(args, limit, offset)
 	query := fmt.Sprintf(`
 SELECT r.source,r.id,r.url,r.transaction_type,r.city,
  COALESCE(l.address,''),COALESCE(l.postal_code,''),COALESCE(l.price,0),COALESCE(l.living_area,0),
@@ -493,8 +510,8 @@ SELECT r.source,r.id,r.url,r.transaction_type,r.city,
 FROM listing_refs r
 LEFT JOIN listings l ON l.source=r.source AND l.id=r.id
 %s
-ORDER BY CASE WHEN l.price IS NULL THEN 1 ELSE 0 END,l.price ASC,r.city ASC
-LIMIT ?`, clause)
+ORDER BY CASE WHEN l.price IS NULL THEN 1 ELSE 0 END,l.price ASC,r.city ASC,r.source ASC,r.id ASC
+LIMIT ? OFFSET ?`, clause)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err

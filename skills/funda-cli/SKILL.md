@@ -67,6 +67,15 @@ rent), `living_area` (m²), `bedrooms`, `rooms`, `energy_label`, `latitude`,
 contact-form page, omitted when unknown); with `--income`:
 `required_income`, `eligibility`.
 
+`funda serve [--addr 127.0.0.1:8787]` serves a local web UI and a read-only
+JSON API (no authentication; keep it on localhost). `GET
+/api/v1/listings` takes the search filters as query parameters (`source`,
+`category`, `city`, `postcode`, `min_price`, `max_price`, `min_area`,
+`min_bedrooms`, `details=fetched|unfetched`, `limit`, `offset`) and returns
+`{"items": [...], "next_offset": N|null}` with the JSON fields above.
+`GET /api/v1/listings/{source}/{id}` adds `rental_details`, `lifecycle`,
+`price_drops` and `applied_at`.
+
 City is the place on the listing, often a suburb: postcodes 1181-1189 are
 `amstelveen`, not `amsterdam`. Combine `--postcode` without `--city` when
 unsure.

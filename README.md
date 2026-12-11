@@ -195,6 +195,40 @@ funda enrich --source mvgm --city utrecht --limit 50
 funda search --source mvgm --city utrecht --fetched --income 60000 --savings 50000
 ```
 
+## Web UI and JSON API
+
+`funda serve` starts a local web UI and a read-only JSON API over your
+database:
+
+```bash
+./funda serve                      # http://127.0.0.1:8787
+./funda serve --addr 127.0.0.1:9000
+```
+
+The UI lists listings with filters (source, category, city, postcode areas,
+price, area, bedrooms), shows them on an OpenStreetMap map, and opens a detail
+page with rental conditions, monitor lifecycle, price drops and when you
+applied. Map tiles load from OpenStreetMap; everything else is served from the
+binary.
+
+The server is for personal use: it has **no authentication**, so it listens
+on localhost by default and logs a warning if `--addr` is not a loopback
+address. Run `funda watch` next to it to keep the data fresh; SQLite and the
+check lock handle both running at once.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/v1/listings` | `{"items": [...], "limit", "offset", "next_offset"}`. Items have the same fields as `funda search --json`. Query parameters: `source`, `category`, `city`, `postcode` (same syntax as `--postcode`), `min_price`, `max_price`, `min_area`, `min_bedrooms`, `details` (`fetched`, `unfetched`, `any`), `limit` (default 50, max 500), `offset`. |
+| `GET /api/v1/listings/{source}/{id}` | One listing plus `first_seen_at`, `last_seen_at`, `rental_details`, `lifecycle`, `price_drops` and `applied_at`. |
+| `GET /api/v1/sources` | Registered sources with their categories. |
+| `GET /api/v1/cities` | Cities with their number of known listings. |
+
+Errors are JSON `{"error": "..."}` with status 400 (bad filter) or 404.
+
+```bash
+curl -s 'http://127.0.0.1:8787/api/v1/listings?city=utrecht&category=rent&max_price=1800&details=fetched' | jq '.items[].address'
+```
+
 ## Terminal map
 
 Fetched listings with latitude/longitude can be rendered as a Unicode Braille map using live OpenStreetMap data from the Overpass API:

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"net/smtp"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -51,19 +53,39 @@ func Send(ctx context.Context, p Provider, message string) error {
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(b))
 	if err != nil {
-		return err
+		return withoutURL(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	client := &http.Client{Timeout: 15 * time.Second}
 	res, err := client.Do(req)
 	if err != nil {
-		return err
+		return withoutURL(err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return fmt.Errorf("notification HTTP %d", res.StatusCode)
 	}
 	return nil
+}
+
+// withoutURL drops the request URL from an HTTP client error. Telegram URLs
+// carry the bot token and webhook URLs are secrets themselves, and send
+// errors are logged and stored in notification_jobs.last_error.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Errorf("notification request failed: %w", ue.Err)
+	}
+	return err
+}
+
+var urlPattern = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s"'<>]+`)
+
+// RedactURLs replaces every URL in msg with "<url>". Use it on stored send
+// errors before showing them: rows written before withoutURL may still hold
+// a Telegram token or webhook URL.
+func RedactURLs(msg string) string {
+	return urlPattern.ReplaceAllString(msg, "<url>")
 }
 
 // sendSMTP sends a plain-text email over authenticated TLS. Port 465 uses

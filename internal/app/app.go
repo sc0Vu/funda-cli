@@ -169,7 +169,14 @@ func runEnrich(ctx context.Context, s *store.Store, args []string) error {
 	log.Debug("enrich candidates", "source", strings.ToLower(*source), "city", *city, "count", len(refs))
 	ok := 0
 	for _, r := range refs {
+		if err := ctx.Err(); err != nil {
+			fmt.Printf("enriched %d listing(s) from %s before interrupt\n", ok, strings.ToLower(*source))
+			return err
+		}
 		if _, err := fetchAndStore(ctx, s, r, *profile, *timeout); err != nil {
+			if ctx.Err() != nil {
+				continue // reported at the top of the next iteration
+			}
 			log.Warn("listing fetch failed", "source", r.Source, "id", r.ID, "err", err)
 			continue
 		}

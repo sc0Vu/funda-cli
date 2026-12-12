@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -41,6 +42,7 @@ func TestLogCheckErrLevel(t *testing.T) {
 		{"success", nil, nil},
 		{"lock held", errCheckRunning, []string{"warn"}},
 		{"lock held wrapped", fmt.Errorf("check: %w", errCheckRunning), []string{"warn"}},
+		{"interrupted", fmt.Errorf("check: %w", context.Canceled), nil},
 		{"other failure", errors.New("sync funda|rent: boom"), []string{"error"}},
 	}
 	for _, c := range cases {

@@ -112,6 +112,8 @@ var errCheckRunning = errors.New("another funda check is already running")
 func logCheckErr(log logging.Logger, err error) {
 	switch {
 	case err == nil:
+	case errors.Is(err, context.Canceled):
+		// Ctrl+C or SIGTERM; checkCycle already logged where it stopped.
 	case errors.Is(err, errCheckRunning):
 		log.Warn("check skipped", "err", err)
 	default:
@@ -203,6 +205,10 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 	}
 	fetchedOK, fetchFailed := 0, 0
 	for _, r := range candidates {
+		if err := ctx.Err(); err != nil {
+			log.Info("check interrupted", "fetched", fetchedOK, "failed", fetchFailed)
+			return err
+		}
 		var err error
 		key := r.Source + "|" + r.ID
 		if refreshed[key] {
@@ -228,6 +234,11 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 		}
 		if err == nil {
 			err = s.MarkEnrichedLastmod(ctx, r.Source, r.ID, r.LastMod)
+		}
+		if err != nil && ctx.Err() != nil {
+			// Interrupted mid-fetch: the failure says nothing about the listing.
+			log.Info("check interrupted", "fetched", fetchedOK, "failed", fetchFailed)
+			return ctx.Err()
 		}
 		if err != nil {
 			var he *client.HTTPStatusError

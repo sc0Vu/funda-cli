@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -34,9 +35,21 @@ func main() {
 		return
 	}
 
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ctx = logging.WithLogger(ctx, logger)
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigs
+		logger.Warn("interrupt received, stopping; press Ctrl+C again to force quit")
+		cancel()
+		// A second signal force-quits if shutdown hangs. The check lock is
+		// then left to expire.
+		<-sigs
+		logger.Warn("forced quit")
+		os.Exit(130)
+	}()
 
 	dbPath := os.Getenv("FUNDA_DB")
 	if dbPath == "" {
@@ -59,6 +72,10 @@ func main() {
 	}
 
 	if err := (app.App{DBPath: dbPath}).Run(ctx, args); err != nil {
+		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+			logger.Warn("interrupted")
+			os.Exit(130)
+		}
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}

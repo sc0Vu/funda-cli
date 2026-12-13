@@ -121,11 +121,19 @@ Then it clicks **Send form** and checks `/mijnwoning/` shows the request.
 If a step does not advance (something required is empty, a new document
 is asked), it stops with the site's message and sends nothing.
 
-Before sending, funda frees slots: a viewing request whose draw closed
-more than a day ago (`--draw-grace`, default `24h`) and that was not
-invited ("Request viewing" status, no invitation) has lost the draw, and
-funda removes it on the site. It never removes requests still in a draw
-or later stages (invitation, viewing, offer, contract). If 5 requests
+Before sending, funda removes cards on `/mijnwoning/` that can no
+longer get a viewing:
+
+- a viewing request whose draw closed more than a day ago
+  (`--draw-grace`, default `24h`) without an invitation ("Request
+  viewing" status): it lost the draw;
+- a listing with no viewings left, where only your interest is
+  registered (see below);
+- an interest where no request was sent ("Interest" status, from
+  opening a form), except for the listing being applied to.
+
+It never removes requests still in a draw or later stages (invitation,
+viewing, offer, contract). If 5 requests
 are still open after that, it stops. It also stops if the listing
 already has a request. `--dry-run` goes up to the declaration step
 without sending and removes nothing.
@@ -133,8 +141,8 @@ without sending and removes nothing.
 A listing can run out of viewings. MVGM still accepts the form, but only
 registers your interest: the card on `/mijnwoning/` has no status and
 says "There are currently no more viewings possible". This takes no
-request slot. `--auto` then fails with that text, and it does not send
-the form again for that listing.
+request slot. `--auto` then removes that interest and fails with the
+site's text. It does not send the form again for that listing.
 
 In the monitor, `auto_apply: true` on an MVGM watch does this for each
 new or reopened match. The match's alert becomes "Applied automatically"

@@ -509,11 +509,11 @@ function applyPanel(l, src) {
   } }, "Apply in Chrome");
   const auto = src.auto_apply && h("button", { onclick: async () => {
     if (!confirm(`Send a viewing request for ${title(l)} now, with the details and documents saved in your ${l.source} account?\n\n`
-      + "funda first removes requests whose draw ended more than a day ago without an invitation, to free a slot.")) return;
+      + "funda first removes requests that can no longer get a viewing: draws that ended more than a day ago without an invitation, listings with no viewings left, and interests where no request was sent.")) return;
     busy(auto, "Applying…");
     try {
       const res = await post(`apply/${encodeURIComponent(l.source)}/${encodeURIComponent(l.id)}/auto`, { dry_run: false });
-      if (res.removed.length) alert(`Removed ${res.removed.length} request(s) whose draw ended without an invitation.`);
+      if (res.removed.length) alert(`Removed ${res.removed.length} request(s) that could no longer get a viewing.`);
       reload();
     } catch (e) { idle(auto); fail(e); }
   } }, "Apply automatically");

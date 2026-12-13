@@ -147,7 +147,8 @@ is the exception: one listing per flat (IDs like
   `--force`); run it only when the user names the listing and asks.
   `funda apply --auto <id>` (MVGM only) SENDS a viewing request without
   the user, using details saved in their ikwilhuren.nu account, and may
-  first remove requests whose draw ended without an invitation; run it
+  first remove cards that can no longer get a viewing (lost draws,
+  listings with no viewings left, interest-only entries); run it
   only when the user asks for that listing. `--dry-run` sends and removes
   nothing. Watch field `auto_apply: true` does it for each new MVGM match;
   add it only when the user asks.

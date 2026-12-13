@@ -190,8 +190,16 @@ func TestAutoApply(t *testing.T) {
 
 	full1 := &fakeSite{requests: []Req{{Hash: "703f09ef368b25848f13b221cebd862e", Status: "There are currently no more viewings possible."}}}
 	var fe FullError
-	if _, err := AutoApply(ctx, testListing, false, time.Hour, full1.nav, full1.run, noLog); !errors.As(err, &fe) || full1.sent {
-		t.Errorf("full listing: %v", err)
+	if _, err := AutoApply(ctx, testListing, false, time.Hour, full1.nav, full1.run, noLog); !errors.As(err, &fe) || full1.sent || len(full1.removed) != 1 {
+		t.Errorf("full listing: %v, removed %v", err, full1.removed)
+	}
+
+	// Other cards that cannot get a viewing are removed; invited ones stay.
+	const interestHash, fullHash, invitedHash = "11111111111111111111111111111111", "22222222222222222222222222222222", "33333333333333333333333333333333"
+	tidy := &fakeSite{requests: []Req{{Hash: interestHash, Stage: StageInterest}, {Hash: fullHash}, {Hash: invitedHash, Stage: "uitnodiging"}}}
+	res, err = AutoApply(ctx, testListing, false, time.Hour, tidy.nav, tidy.run, noLog)
+	if err != nil || !res.Sent || res.Open != 1 || strings.Join(tidy.removed, ",") != interestHash+","+fullHash {
+		t.Errorf("tidy: res=%+v err=%v removed=%v", res, err, tidy.removed)
 	}
 
 	stuck := &fakeSite{stuckAt: "documenten"}

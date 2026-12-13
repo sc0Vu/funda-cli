@@ -249,7 +249,7 @@ func (e FullError) Error() string {
 
 // AutoResult reports what AutoApply did.
 type AutoResult struct {
-	Removed []Req // requests removed because their draw was lost
+	Removed []Req // cards removed: lost draws, no viewings left, interest only
 	Open    int   // open requests before sending
 	Sent    bool
 }
@@ -258,8 +258,10 @@ type AutoResult struct {
 // clicking through the form. In apply's logged-in browser (nav opens a URL,
 // run evaluates JavaScript) it:
 //
-//  1. reads /mijnwoning/ and removes requests whose draw closed more than
-//     grace ago without an invitation (lost draws), to free slots;
+//  1. reads /mijnwoning/ and removes cards that can no longer get a
+//     viewing: requests whose draw closed more than grace ago without an
+//     invitation (lost draws), listings without viewings left (interest
+//     registered only), and interests where no request was sent;
 //  2. refuses when MaxOpen requests are still open, or one exists for
 //     this listing;
 //  3. opens the viewing-request form and submits it (see Submit);
@@ -281,23 +283,45 @@ func AutoApply(ctx context.Context, listing string, dryRun bool, grace time.Dura
 		return res, err
 	}
 	open := 0
+	// remove withdraws r on the site (not in a dry run).
+	remove := func(r Req, why string) error {
+		if dryRun {
+			log("dry run: would remove", "request", r.Label, "reason", why)
+			return nil
+		}
+		log("removing", "request", r.Label, "reason", why)
+		if err := Withdraw(ctx, "/object/"+r.Hash+"/", true, run, func(string) bool { return true }); err != nil {
+			return fmt.Errorf("remove %s: %w", r.Label, err)
+		}
+		res.Removed = append(res.Removed, r)
+		return nil
+	}
 	for _, r := range reqs {
-		if r.Hash == hash && r.Open() {
-			return res, ErrAlreadyRequested
-		}
-		if r.Hash == hash && r.Full() {
-			return res, FullError{r.Status}
-		}
-		if r.Lost(time.Now(), grace) {
-			if dryRun {
-				log("dry run: would remove lost draw", "request", r.Label, "closed", r.Closes)
-				continue
+		if r.Hash == hash {
+			switch {
+			case r.Open():
+				return res, ErrAlreadyRequested
+			case r.Full():
+				if err := remove(r, "no viewings left"); err != nil {
+					return res, err
+				}
+				return res, FullError{r.Status}
 			}
-			log("removing lost draw", "request", r.Label, "closed", r.Closes)
-			if err := Withdraw(ctx, "/object/"+r.Hash+"/", true, run, func(string) bool { return true }); err != nil {
-				return res, fmt.Errorf("remove %s: %w", r.Label, err)
+			continue // interest only: sending turns it into a request
+		}
+		var why string
+		switch {
+		case r.Lost(time.Now(), grace):
+			why = "draw closed " + r.Closes + " without an invitation"
+		case r.Full():
+			why = "no viewings left"
+		case r.Stage == StageInterest:
+			why = "interest only, no request sent"
+		}
+		if why != "" {
+			if err := remove(r, why); err != nil {
+				return res, err
 			}
-			res.Removed = append(res.Removed, r)
 			continue
 		}
 		if r.Open() {
@@ -330,6 +354,9 @@ func AutoApply(ctx context.Context, listing string, dryRun bool, grace time.Dura
 			return res, nil
 		}
 		if r.Hash == hash && r.Full() {
+			if err := remove(r, "no viewings left"); err != nil {
+				return res, err
+			}
 			return res, FullError{r.Status}
 		}
 	}

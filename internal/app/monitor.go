@@ -481,7 +481,7 @@ func monitorAutoApply(ctx context.Context, s *store.Store, watch string, l model
 		return false, "", err
 	}
 	if len(removed) > 0 {
-		note = fmt.Sprintf("🗑 Removed %d request(s) on %s whose draw ended without an invitation.\n", len(removed), l.Source)
+		note = fmt.Sprintf("🗑 Removed %d request(s) on %s that could no longer get a viewing.\n", len(removed), l.Source)
 	}
 	if applyErr != nil {
 		log.Warn("automatic application failed", "watch", watch, "listing", l.Source+"/"+l.ID, "err", applyErr)

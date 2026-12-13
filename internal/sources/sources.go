@@ -178,7 +178,7 @@ type Withdrawer interface {
 type AutoApplier interface {
 	// AutoApply sends the application for listing (URL or ID) in apply's
 	// logged-in browser: nav opens a URL, run evaluates JavaScript. It may
-	// first remove requests that can no longer succeed (removed reports
+	// remove requests that can no longer succeed (removed reports
 	// their listing IDs or URLs, as the source names them). dryRun sends
 	// and removes nothing.
 	AutoApply(ctx context.Context, listing string, dryRun bool, grace time.Duration, nav func(string) error,

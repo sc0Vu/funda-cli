@@ -290,7 +290,7 @@ func runAutoApply(ctx context.Context, s *store.Store, l model.Listing, dryRun b
 	}
 	sent, removed, err := autoApply(ctx, s, l, dryRun, grace)
 	for _, r := range removed {
-		fmt.Printf("removed lost draw on the site: %s\n", r)
+		fmt.Printf("removed on the site (could no longer get a viewing): %s\n", r)
 	}
 	if err != nil {
 		return err

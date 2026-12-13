@@ -505,8 +505,9 @@ and asks `y/N`. Only after `y` does it click the trash icon and Yes in the
 site's dialog, then it checks the request is gone. It refuses requests
 still in a draw unless you add `--force`. Removal on MVGM is permanent.
 `funda apply --auto` sends an MVGM viewing request by itself, using the
-details and documents saved in your ikwilhuren.nu account, and first
-removes requests whose draw ended without an invitation. A watch with
+details and documents saved in your ikwilhuren.nu account. It first
+removes cards that can no longer get a viewing: lost draws, listings with
+no viewings left, and interests where no request was sent. A watch with
 `auto_apply: true` does it for each new match. See
 [MVGM.md](MVGM.md#apply-automatically) before turning it on.
 Opening the viewing-request form (as `apply` does) already marks you as

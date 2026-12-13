@@ -70,6 +70,30 @@ funda view --source mvgm 'utrecht-3513db-72-jongeneelstraat-197fbf230a6a841cde0e
 
 This includes MVGM-specific service cost, deposit, availability and income rule.
 
+## Apply to an MVGM listing
+
+```sh
+funda apply --source mvgm <listing-id>
+```
+
+Opens the viewing-request form (`ikwilhuren.nu/bezichtigingsaanvraag/<hash>/`)
+in apply's Chrome window. It needs a free ikwilhuren.nu account: log in once
+in that window; the login stays in apply's Chrome profile.
+
+MVGM accepts 5 open viewing requests per account. This is the only source
+with such a limit in funda-cli. When 5 applications recorded with
+`funda apply` are still open (listing not removed or unavailable), `apply`
+warns and lists them. Remove one yourself at `ikwilhuren.nu/mijnwoning/`
+(keep requests showing "Drawing viewing requests closes at ...", they are
+still in the draw), then:
+
+```sh
+funda apply remove --source mvgm <listing-id>
+```
+
+funda never withdraws a request on the site, and requests sent outside
+`funda apply` are not counted.
+
 ## HTTP impersonation
 
 MVGM uses the same `internal/client` package as Funda, so the existing

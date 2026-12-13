@@ -30,7 +30,12 @@ type Req struct {
 	Stage    string    `json:"stage"`
 	ClosesAt time.Time `json:"-"`
 	Closes   string    `json:"closes"` // "09:00 14-12" as shown
+	Status   string    `json:"status"` // the card's status text
 }
+
+// Full reports a card without a stage: MVGM registered interest but has
+// no viewings left ("There are currently no more viewings possible").
+func (r Req) Full() bool { return r.Stage == "" }
 
 // Open reports whether r holds one of the account's request slots.
 func (r Req) Open() bool { return r.Stage != "" && r.Stage != StageInterest }
@@ -45,14 +50,17 @@ const requestsJS = `(() => {
   const login = !!document.querySelector('form#frmLogin, input[name=txtWachtwoord]');
   const out = [];
   for (const a of document.querySelectorAll('a[data-postrequest="verwijderkandidatuur"]')) {
+    // The card: the largest ancestor holding this trash link only; it
+    // contains the object link, the status dot and the draw text.
     let card = a;
-    while (card.parentElement && !card.querySelector('a[href*="/object/"]')) card = card.parentElement;
+    while (card.parentElement && card.parentElement.querySelectorAll('a[data-postrequest="verwijderkandidatuur"]').length === 1) card = card.parentElement;
     const obj = card.querySelector('a[href*="/object/"]');
     const dot = card.querySelector('[class*="bg-status-"]');
     const stage = dot ? ([...dot.classList].find(c => c.startsWith('bg-status-')) || '').slice(10) : '';
     const m = card.innerText.replace(/\s+/g, ' ').match(/closes at (\d{1,2}:\d{2} \d{1,2}-\d{1,2})|sluit (?:om|op) (\d{1,2}:\d{2} \d{1,2}-\d{1,2})/i);
     out.push({ hash: (obj && (obj.getAttribute('href').match(/([0-9a-f]{32})/) || [])[1]) || '', uuid: a.dataset.uuid || '',
-      label: (a.getAttribute('aria-label') || '').replace(/^Remove your interest in /, '').trim(), stage, closes: m ? (m[1] || m[2]) : '' });
+      label: (a.getAttribute('aria-label') || '').replace(/^Remove your interest in /, '').trim(), stage, closes: m ? (m[1] || m[2]) : '',
+      status: (card.querySelector('.status-text')?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 300) });
   }
   return JSON.stringify({ login, ready: document.readyState === 'complete', requests: out });
 })()`
@@ -231,6 +239,14 @@ var ErrSlotsFull = errors.New("mvgm: 5 viewing requests are open and none has a 
 // ErrAlreadyRequested: the account already has an open request for it.
 var ErrAlreadyRequested = errors.New("mvgm: you already requested a viewing of this listing")
 
+// FullError: the listing has no viewings left; MVGM only registers
+// interest. Sending the form again changes nothing.
+type FullError struct{ Status string }
+
+func (e FullError) Error() string {
+	return "mvgm: no viewings possible for this listing; MVGM registered your interest only (" + e.Status + ")"
+}
+
 // AutoResult reports what AutoApply did.
 type AutoResult struct {
 	Removed []Req // requests removed because their draw was lost
@@ -268,6 +284,9 @@ func AutoApply(ctx context.Context, listing string, dryRun bool, grace time.Dura
 	for _, r := range reqs {
 		if r.Hash == hash && r.Open() {
 			return res, ErrAlreadyRequested
+		}
+		if r.Hash == hash && r.Full() {
+			return res, FullError{r.Status}
 		}
 		if r.Lost(time.Now(), grace) {
 			if dryRun {
@@ -309,6 +328,9 @@ func AutoApply(ctx context.Context, listing string, dryRun bool, grace time.Dura
 		if r.Hash == hash && r.Open() {
 			res.Sent = true
 			return res, nil
+		}
+		if r.Hash == hash && r.Full() {
+			return res, FullError{r.Status}
 		}
 	}
 	return res, errors.New("mvgm: sent the form, but the request does not show at " + ManageURL + "; check it there")

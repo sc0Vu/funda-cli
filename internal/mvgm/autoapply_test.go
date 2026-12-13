@@ -188,6 +188,12 @@ func TestAutoApply(t *testing.T) {
 		t.Errorf("dry run removed: %v %v", lostDry.removed, err)
 	}
 
+	full1 := &fakeSite{requests: []Req{{Hash: "703f09ef368b25848f13b221cebd862e", Status: "There are currently no more viewings possible."}}}
+	var fe FullError
+	if _, err := AutoApply(ctx, testListing, false, time.Hour, full1.nav, full1.run, noLog); !errors.As(err, &fe) || full1.sent {
+		t.Errorf("full listing: %v", err)
+	}
+
 	stuck := &fakeSite{stuckAt: "documenten"}
 	_, err = AutoApply(ctx, testListing, false, time.Hour, stuck.nav, stuck.run, noLog)
 	if err == nil || !strings.Contains(err.Error(), "documenten needs your input: This field is required") || stuck.sent {

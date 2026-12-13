@@ -246,18 +246,37 @@ others get `421 Misdirected Request`, which blocks DNS rebinding pages from
 reading your data. It never returns notification credentials or provider
 settings, and URLs in stored send errors are replaced with `<url>`.
 
+The UI can also apply: **Apply in Chrome** on a listing opens apply's
+Chrome window on the machine running `funda serve`, prefilled as with
+`funda apply`; you send the form there, then click **I sent it** to record
+it. The **Applications** page lists recorded applications with each
+capped source's count (MVGM: 5), and can forget one or remove it on the
+site (MVGM), which first shows the site's own text and asks. Requests that
+change something (`POST`, `DELETE`) must carry the header
+`X-Funda-Action: 1` and, when they send an `Origin`, come from the server's
+own host; other websites cannot add that header, so they cannot trigger
+these actions (`403`).
+
 | Endpoint | Returns |
 |---|---|
 | `GET /api/v1/listings` | `{"items": [...], "limit", "offset", "next_offset"}`. Items have the same fields as `funda search --json`. Query parameters: `source`, `category`, `city`, `postcode` (same syntax as `--postcode`), `min_price`, `max_price`, `min_area`, `min_bedrooms`, `details` (`fetched`, `unfetched`, `any`), `removed` (`include` or `only`; removed listings are hidden by default), `limit` (default 50, max 500), `offset`. |
 | `GET /api/v1/listings/{source}/{id}` | One listing plus `first_seen_at`, `last_seen_at`, `rental_details`, `lifecycle`, `price_drops` and `applied_at`. |
-| `GET /api/v1/sources` | Registered sources with their categories. |
+| `GET /api/v1/sources` | Registered sources with their categories, `apply_limit` (open applications allowed, if capped) and `withdraw` (funda can remove applications on the site). |
 | `GET /api/v1/cities` | Cities with their number of known listings. |
 | `GET /api/v1/watches` | `{"configured", "config_path", "watches": [...]}`: each watch's filters, providers (name and type only), whether it is initialized, and alert counts by status. |
 | `GET /api/v1/watches/{name}/matches` | Active listings that pass the watch's filters now, with `baseline`, `applied_at` and `last_notified_at`, cheapest first: `{"watch", "items", "total", "truncated"}`. At most the 1000 cheapest across all the watch's cities are returned; `total` counts all matches and `truncated` says if more exist. |
 | `GET /api/v1/notifications` | Alert history, newest first: `watch`, `provider`, `event_type` (`new_match`, `reopened`, `price_drop`), `status`, `attempts`, `last_error` and the listing. Query parameters: `watch`, `status` (`pending`, `sending`, `sent`, `failed`), `limit`, `offset`. |
 | `GET /api/v1/monitor` | Config, check lock, last heartbeat (`FUNDA_HEALTH_FILE`), and with `--watch` the loop's last and next check. |
+| `GET /api/v1/applications` | `{"items", "limits", "available"}`: recorded applications (same fields as `funda apply list --json`) and, per capped source, `max`, `open`, `manage_url`, `keep_hint`, `reached`. |
+| `POST /api/v1/apply/{source}/{id}` | Opens the prefilled form in Chrome; returns `target`, `message` and `limit`. One Chrome window at a time (`409` when busy). |
+| `POST /api/v1/apply/{source}/{id}/finish` | Body `{"sent": true|false}`: closes Chrome; `true` records the application and remembers typed fields. |
+| `DELETE /api/v1/applications/{source}/{id}` | Forgets a recorded application (not on the site). |
+| `POST /api/v1/applications/{source}/{id}/withdraw` | Body `{"force": false}`: finds the request on the site and returns `token` and the site's `description`. Nothing is clicked yet. |
+| `POST /api/v1/withdrawals/{token}` | Body `{"confirm": true|false}`: `true` removes it on the site, `false` cancels. |
 
-Errors are JSON `{"error": "..."}` with status 400 (bad filter), 404 or 421
+Errors are JSON `{"error": "..."}` with status 400 (bad filter or body),
+403 (action without `X-Funda-Action` or from another origin), 404, 409
+(Chrome busy, no apply section, request in a draw, ...) or 421
 (unexpected `Host`).
 
 ```bash

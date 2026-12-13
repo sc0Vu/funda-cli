@@ -48,6 +48,9 @@ type Server struct {
 	// AllowedHosts are extra Host header names (without port) accepted
 	// besides loopback names, e.g. the host of a non-loopback --addr.
 	AllowedHosts []string
+	// Actions opens apply's Chrome window and records or removes
+	// applications; nil disables those endpoints.
+	Actions Actions
 }
 
 // Handler returns the HTTP handler for the API (under /api/v1/) and the UI
@@ -62,6 +65,12 @@ func (srv Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/watches/{name}/matches", srv.watchMatches)
 	mux.HandleFunc("GET /api/v1/notifications", srv.listNotifications)
 	mux.HandleFunc("GET /api/v1/monitor", srv.monitorStatus)
+	mux.HandleFunc("GET /api/v1/applications", srv.listApplications)
+	mux.HandleFunc("POST /api/v1/apply/{source}/{id}", srv.action(srv.startApply))
+	mux.HandleFunc("POST /api/v1/apply/{source}/{id}/finish", srv.action(srv.finishApply))
+	mux.HandleFunc("DELETE /api/v1/applications/{source}/{id}", srv.action(srv.forgetApplication))
+	mux.HandleFunc("POST /api/v1/applications/{source}/{id}/withdraw", srv.action(srv.prepareWithdraw))
+	mux.HandleFunc("POST /api/v1/withdrawals/{token}", srv.action(srv.confirmWithdraw))
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown API endpoint")
 	})
@@ -354,6 +363,10 @@ type SourceInfo struct {
 	Key        string   `json:"key"`
 	Categories []string `json:"categories"`
 	CityScoped bool     `json:"city_scoped"`
+	// ApplyLimit is the site's cap on open applications, 0 for none.
+	ApplyLimit int `json:"apply_limit,omitempty"`
+	// Withdraw reports whether funda can remove an application on the site.
+	Withdraw bool `json:"withdraw,omitempty"`
 }
 
 func (srv Server) listSources(w http.ResponseWriter, r *http.Request) {
@@ -363,7 +376,12 @@ func (srv Server) listSources(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue
 		}
-		out = append(out, SourceInfo{Key: s.Key(), Categories: s.Categories(), CityScoped: s.CityScoped()})
+		info := SourceInfo{Key: s.Key(), Categories: s.Categories(), CityScoped: s.CityScoped()}
+		if l, ok := s.(sources.ApplyLimiter); ok {
+			info.ApplyLimit, _, _ = l.ApplyLimit()
+		}
+		_, info.Withdraw = s.(sources.Withdrawer)
+		out = append(out, info)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

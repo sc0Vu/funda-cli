@@ -41,12 +41,14 @@ func runServe(ctx context.Context, s *store.Store, args []string) error {
 		explicitConfig = true
 	}
 	log := logging.From(ctx)
-	srv := api.Server{Store: s, HeartbeatFile: os.Getenv("FUNDA_HEALTH_FILE")}
+	actions := newUIActions(ctx, s, nil)
+	srv := api.Server{Store: s, HeartbeatFile: os.Getenv("FUNDA_HEALTH_FILE"), Actions: actions}
 	// The config is optional: without one, serve shows listings only.
 	c, err := monitor.Load(*path)
 	switch {
 	case err == nil:
 		srv.Config, srv.ConfigPath = &c, *path
+		actions.profile = c.Apply
 	case errors.Is(err, os.ErrNotExist) && !explicitConfig && !*watch:
 		log.Info("no monitor config found; watches are not shown", "config", *path)
 	default:

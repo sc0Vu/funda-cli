@@ -34,6 +34,23 @@ async function api(path) {
   return body;
 }
 
+// post sends a state-changing request. The X-Funda-Action header proves it
+// comes from this page: other sites cannot add it (see api/actions.go).
+async function post(path, body, method = "POST") {
+  const res = await fetch("/api/v1/" + path, {
+    method, headers: { Accept: "application/json", "Content-Type": "application/json", "X-Funda-Action": "1" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(out.error || res.status + " " + res.statusText);
+  return out;
+}
+
+async function sourceInfo(key) {
+  if (!sourcesCache) sourcesCache = await api("sources");
+  return sourcesCache.find((s) => s.key === key) || {};
+}
+
 const euro = new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
 const fmtPrice = (n) => (n > 0 ? euro.format(n) : "–");
 const fmtArea = (n) => (n > 0 ? Math.round(n) + " m²" : "–");
@@ -112,7 +129,7 @@ async function route() {
   const { path, params } = parseHash();
   const listing = path.match(/^\/listing\/([^/]+)\/(.+)$/);
   const watch = path.match(/^\/watches\/(.+)$/);
-  const section = listing ? "listings" : (path.match(/^\/(watches|notifications|monitor)/) || [, "listings"])[1];
+  const section = listing ? "listings" : (path.match(/^\/(watches|notifications|monitor|applications)/) || [, "listings"])[1];
   for (const a of document.querySelectorAll("nav.main a")) a.setAttribute("aria-current", a.dataset.section === section ? "page" : "false");
   try {
     if (listing) await renderDetail(gen, decodeURIComponent(listing[1]), decodeURIComponent(listing[2]));
@@ -120,6 +137,7 @@ async function route() {
     else if (path === "/watches") await renderWatches(gen);
     else if (path === "/notifications") await renderNotifications(gen, params);
     else if (path === "/monitor") await renderMonitor(gen);
+    else if (path === "/applications") await renderApplications(gen);
     else await renderList(gen, params);
   } catch (err) {
     if (gen === routeGen) app.replaceChildren(h("div", { class: "error" }, err.message));
@@ -414,7 +432,7 @@ async function renderDetail(gen, source, id) {
       h("div", { class: "links" },
         extLink(l.url, "Open on " + l.source + (l.contact_url === l.url ? " (contact form)" : "") + " ↗"),
         l.contact_url !== l.url && extLink(l.contact_url, "Contact form ↗")),
-      l.contact_url && !l.applied_at && h("p", { class: "muted" }, "Apply with the form filled in: ", h("code", {}, `funda apply --source ${l.source} ${l.id}`)),
+      applyPanel(l, await sourceInfo(l.source)),
       !l.has_details && h("p", { class: "muted" }, "Fetch details with ", h("code", {}, `funda fetch --source ${l.source} ${l.id}`))));
 
   if (l.lifecycle) {
@@ -442,6 +460,114 @@ async function renderDetail(gen, source, id) {
   const mapEl = h("div", { class: "map small" });
   app.replaceChildren(h("div", { class: "detail" }, main, h("div", { class: "card" }, h("h3", {}, "Location"), mapEl)));
   drawMap(mapEl, [l], 16);
+}
+
+// --- applying ---------------------------------------------------------------
+
+const busy = (btn, text) => { btn.disabled = true; btn.dataset.label = btn.textContent; btn.textContent = text; };
+const idle = (btn) => { btn.disabled = false; btn.textContent = btn.dataset.label || btn.textContent; };
+
+// applyPanel: open the prefilled form in Chrome (on the machine running
+// funda serve), then record whether it was sent. Applied listings can be
+// forgotten, or removed on the site where the source supports it.
+function applyPanel(l, src) {
+  const box = h("div", { class: "apply" });
+  const show = (...nodes) => box.replaceChildren(...nodes);
+  const fail = (err) => box.append(h("p", { class: "error-inline" }, err.message));
+  const reload = () => route();
+
+  if (l.applied_at) {
+    const forget = h("button", { onclick: async () => {
+      if (!confirm("Forget this application in funda? It stays on the site.")) return;
+      busy(forget, "Forgetting…");
+      try { await post(`applications/${encodeURIComponent(l.source)}/${encodeURIComponent(l.id)}`, undefined, "DELETE"); reload(); } catch (e) { idle(forget); fail(e); }
+    } }, "Forget application");
+    const remove = src.withdraw && h("button", { class: "danger", onclick: () => withdraw(l, remove, box, reload) }, "Remove on " + l.source + "…");
+    show(h("p", {}, badge("Applied " + fmtDate(l.applied_at), "ok")), h("div", { class: "row" }, remove, forget));
+    return box;
+  }
+  if (!l.contact_url && !l.url) return box;
+  const start = h("button", { class: "primary", onclick: async () => {
+    busy(start, "Opening Chrome…");
+    try {
+      const res = await post(`apply/${encodeURIComponent(l.source)}/${encodeURIComponent(l.id)}`);
+      const finish = async (sent) => {
+        try {
+          const out = await post(`apply/${encodeURIComponent(l.source)}/${encodeURIComponent(l.id)}/finish`, { sent });
+          if (sent) reload(); else show(h("p", { class: "muted" }, "Not recorded. Chrome closed."), start), idle(start);
+          return out;
+        } catch (e) { fail(e); }
+      };
+      show(
+        limitWarning(res.limit),
+        h("p", {}, "Chrome is open at ", extLink(res.target, res.target), ". Check the filled form and send it there yourself."),
+        h("details", {}, h("summary", {}, "Message"), h("pre", { class: "raw" }, res.message)),
+        h("div", { class: "row" },
+          h("button", { class: "primary", onclick: () => finish(true) }, "I sent it"),
+          h("button", { onclick: () => finish(false) }, "Not sent, close Chrome")));
+    } catch (e) { idle(start); fail(e); }
+  } }, "Apply in Chrome");
+  show(h("div", { class: "row" }, start, src.apply_limit ? h("span", { class: "muted" }, `${l.source} allows ${src.apply_limit} open applications`) : null));
+  return box;
+}
+
+function limitWarning(lim) {
+  if (!lim || !lim.reached) return null;
+  return h("div", { class: "warn" },
+    h("p", {}, `${lim.source} allows ${lim.max} open applications and you have ${lim.open.length} recorded. Free one first (${lim.keep_hint}): `,
+      h("a", { href: "#/applications" }, "Applications"), " or ", extLink(lim.manage_url, lim.manage_url)));
+}
+
+// withdraw: find the request on the site, show the site's own text, and
+// remove it only after the user confirms.
+async function withdraw(l, btn, box, done, force = false) {
+  busy(btn, "Finding it on " + l.source + "…");
+  try {
+    const prep = await post(`applications/${encodeURIComponent(l.source)}/${encodeURIComponent(l.id)}/withdraw`, { force });
+    const yes = confirm(`${prep.description}?\n\nThis removes it on ${l.source} and cannot be undone.`);
+    busy(btn, yes ? "Removing…" : "Cancelling…");
+    await post("withdrawals/" + encodeURIComponent(prep.token), { confirm: yes });
+    idle(btn);
+    if (yes) done();
+  } catch (e) {
+    idle(btn);
+    if (/draw/.test(e.message) && !force && confirm(e.message + "\n\nRemove it anyway?")) return withdraw(l, btn, box, done, true);
+    box.append(h("p", { class: "error-inline" }, e.message));
+  }
+}
+
+async function renderApplications(gen) {
+  app.replaceChildren(h("div", { class: "empty" }, "Loading…"));
+  const data = await api("applications");
+  if (stale(gen)) return;
+  if (!data.available) {
+    app.replaceChildren(h("div", { class: "empty" }, "Applications are not available in this server."));
+    return;
+  }
+  const srcs = await api("sources");
+  const can = Object.fromEntries(srcs.map((s) => [s.key, s]));
+  const limits = data.limits.map((lim) => h("div", { class: "card" + (lim.open.length >= lim.max ? " warn" : "") },
+    h("h3", {}, `${lim.source}: ${lim.open.length} of ${lim.max} open applications`),
+    h("p", { class: "muted" }, "Keep: ", lim.keep_hint, ". Manage on the site: ", extLink(lim.manage_url, lim.manage_url)),
+    h("p", { class: "muted" }, "Only applications recorded in funda are counted.")));
+  const table = data.items.length === 0 ? h("div", { class: "empty" }, "No applications recorded yet. Use Apply in Chrome on a listing.")
+    : h("table", { class: "list" },
+      h("thead", {}, h("tr", {}, ["Applied", "Address", "City", "Price", "Source", ""].map((t) => h("th", {}, t)))),
+      h("tbody", {}, data.items.map((a) => {
+        const l = { source: a.source, id: a.listing_id };
+        const cell = h("td", { class: "row" });
+        const forget = h("button", { onclick: async () => {
+          if (!confirm("Forget this application in funda? It stays on the site.")) return;
+          try { await post(`applications/${encodeURIComponent(a.source)}/${encodeURIComponent(a.listing_id)}`, undefined, "DELETE"); route(); } catch (e) { cell.append(h("span", { class: "error-inline" }, e.message)); }
+        } }, "Forget");
+        const remove = can[a.source] && can[a.source].withdraw && h("button", { class: "danger", onclick: () => withdraw(l, remove, cell, route) }, "Remove on site…");
+        cell.append(remove || "", forget);
+        return h("tr", {},
+          h("td", {}, fmtDate(a.applied_at)),
+          h("td", { class: "addr" }, h("a", { href: detailHref(l) }, a.address || a.listing_id)),
+          h("td", {}, a.city), h("td", {}, fmtPrice(a.price)), h("td", {}, a.source), cell);
+      })));
+  app.replaceChildren(h("div", {}, ...limits, h("div", { class: "card" }, h("h2", {}, "Applications"), table)));
 }
 
 window.addEventListener("hashchange", route);

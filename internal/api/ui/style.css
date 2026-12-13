@@ -60,3 +60,8 @@ dd{margin:0;overflow-wrap:anywhere}
 pre.raw{white-space:pre-wrap;font-size:12px;color:var(--muted);margin:8px 0 0}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--accent)}
 @media(max-width:900px){.layout,.detail{grid-template-columns:1fr}.filters{position:static}}
+.apply{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.apply .row,td.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button.danger{border-color:var(--bad);color:var(--bad)}
+.warn{border-color:#c9a227 !important;background:rgba(201,162,39,.08);padding:8px 12px;border-radius:8px}
+.error-inline{color:var(--bad);margin:6px 0 0}

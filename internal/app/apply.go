@@ -10,13 +10,11 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/chromedp/chromedp"
 	"github.com/sc0vu/funda-cli/internal/apply"
 	"github.com/sc0vu/funda-cli/internal/browser"
 	"github.com/sc0vu/funda-cli/internal/logging"
-	"github.com/sc0vu/funda-cli/internal/model"
 	"github.com/sc0vu/funda-cli/internal/monitor"
 	"github.com/sc0vu/funda-cli/internal/sources"
 	"github.com/sc0vu/funda-cli/internal/store"
@@ -54,74 +52,33 @@ func runApply(ctx context.Context, s *store.Store, args []string) error {
 	} else if at != "" {
 		log.Warn("already applied to this listing", "source", l.Source, "id", l.ID, "applied_at", at)
 	}
-	if !l.HasDetails || l.ContactURL == "" {
-		// Fetch details now: they fill {address} and {price}, and listings
-		// stored before contact pages were recorded have no ContactURL.
-		ref := model.ListingRef{Source: l.Source, ID: l.ID, URL: l.URL, City: l.City, TransactionType: l.TransactionType}
-		if fresh, err := fetchAndStore(ctx, s, ref, "chrome", 30*time.Second); err != nil {
-			log.Warn("could not refresh listing details; using stored data", "source", l.Source, "id", l.ID, "err", err)
-		} else {
-			l, l.HasDetails = fresh, true
-		}
-	}
+	l, message, target := prepareApply(ctx, s, *c.Apply, l)
 	if err := warnApplyLimit(ctx, s, l.Source, l.ID); err != nil {
 		return err
 	}
-	message := c.Apply.Render(l)
-	target := l.URL
-	if l.ContactURL != "" {
-		target = l.ContactURL
-	}
 	fmt.Printf("%s, %s\n%s\n\n%s\n\n", l.Address, l.City, target, message)
 
-	var entered apply.Fields
+	var entered *apply.Fields
 	if !*noBrowser {
-		profile, err := apply.ProfileDir()
+		a, err := openApply(ctx, s, *c.Apply, message, target)
 		if err != nil {
 			return err
 		}
-		saved, err := s.ApplyFields(ctx)
-		if err != nil {
-			return err
-		}
-		script, err := apply.FillScript(*c.Apply, message, saved)
-		if err != nil {
-			return err
-		}
-		session, err := browser.Open(ctx, target, profile, browser.Options{
-			Script:  script,
-			World:   apply.World,
-			Binding: apply.Binding,
-			OnBinding: func(payload string) {
-				if host, fields, ok := apply.ParseFormReport(payload); ok {
-					log.Debug("form fields on page (tag|type|name|id|label|form)", "host", host, "fields", "\n"+fields)
-					return
-				}
-				if f, err := apply.ParseField(payload); err == nil {
-					entered.Add(f)
-				}
-			},
-		})
-		if err != nil {
-			return err
-		}
-		defer session.Close()
-		log.Info("Chrome opened; open the contact form, check the filled fields and send it yourself", "profile", profile)
+		defer a.session.Close()
+		entered = &a.entered
+		log.Info("Chrome opened; open the contact form, check the filled fields and send it yourself")
 	}
 	if !askYes(os.Stdin, os.Stdout, "Did you send the application? [y/N]: ") {
 		fmt.Println("not recorded")
 		return nil
 	}
-	now := time.Now()
-	if err := s.RecordApplication(ctx, l.Source, l.ID, now); err != nil {
+	saved, err := recordApplication(ctx, s, l.Source, l.ID, entered)
+	if err != nil {
 		return err
 	}
 	fmt.Printf("recorded application to %s %s; watches will not alert on it again\n", l.Source, l.ID)
-	for host, fields := range entered.ByHost() {
-		if err := s.SaveApplyFields(ctx, host, fields, now); err != nil {
-			return err
-		}
-		fmt.Printf("saved %d form field(s) for %s; next time they are filled in for you\n", len(fields), host)
+	for host, n := range saved {
+		fmt.Printf("saved %d form field(s) for %s; next time they are filled in for you\n", n, host)
 	}
 	return nil
 }
@@ -220,35 +177,15 @@ func runApplyList(ctx context.Context, s *store.Store, args []string) error {
 // It only warns: the user frees a slot on the site, then runs
 // "funda apply remove". Applications sent outside funda are not counted.
 func warnApplyLimit(ctx context.Context, s *store.Store, source, id string) error {
-	src, err := sources.Get(source)
-	if err != nil {
+	lim, err := applyLimit(ctx, s, source, id)
+	if err != nil || lim == nil || !lim.Reached {
 		return err
 	}
-	limiter, ok := src.(sources.ApplyLimiter)
-	if !ok {
-		return nil
+	fmt.Printf("warning: %s allows %d open applications and you have %d recorded:\n", source, lim.Max, len(lim.Open))
+	for _, a := range lim.Open {
+		fmt.Printf("  %s  %-35s %-12s %s\n", a.AppliedAt[:min(10, len(a.AppliedAt))], a.Address, a.City, a.ListingID)
 	}
-	max, manage, keep := limiter.ApplyLimit()
-	open, err := s.OpenApplications(ctx, source)
-	if err != nil {
-		return err
-	}
-	others := 0
-	for _, a := range open {
-		if a.ListingID != id {
-			others++
-		}
-	}
-	if others < max {
-		return nil
-	}
-	fmt.Printf("warning: %s allows %d open applications and you have %d recorded:\n", source, max, others)
-	for _, a := range open {
-		if a.ListingID != id {
-			fmt.Printf("  %s  %-35s %-12s %s\n", a.AppliedAt[:min(10, len(a.AppliedAt))], a.Address, a.City, a.ListingID)
-		}
-	}
-	fmt.Printf("Remove one at %s (%s), then run: funda apply remove --source %s <listing-id>\n\n", manage, keep, source)
+	fmt.Printf("Remove one at %s (%s), then run: funda apply remove --source %s <listing-id>\n\n", lim.ManageURL, lim.KeepHint, source)
 	return nil
 }
 

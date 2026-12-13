@@ -139,7 +139,10 @@ is the exception: one listing per flat (IDs like
   themselves and waits for them at a prompt; run it only when the user asks.
   It never submits the form. MVGM opens its viewing-request form, which
   needs the user's ikwilhuren.nu login in apply's Chrome window. The
-  `apply` config takes optional `first_name`/`last_name`.
+  `apply` config takes optional `first_name`/`last_name`. MVGM allows 5
+  open requests: `apply` warns at 5 recorded open ones; after the user
+  removes one at ikwilhuren.nu/mijnwoning/, `funda apply remove --source
+  mvgm <id>` forgets it locally. funda never withdraws on the site.
   `funda apply --no-browser <id>` prints the
   message from the config's `apply` template; `funda apply list --json`
   lists recorded applications (`source`, `listing_id`, `applied_at`,

@@ -957,11 +957,36 @@ type Application struct {
 	URL       string  `json:"url"`
 }
 
+// OpenApplications lists recorded applications of source whose listing is
+// not confirmed removed or unavailable, newest first: the ones that still
+// hold a slot on sites that cap open applications.
+func (s *Store) OpenApplications(ctx context.Context, source string) ([]Application, error) {
+	all, err := s.applications(ctx, ` WHERE a.source=? AND COALESCE(lc.availability_status,'') NOT IN ('removed','unavailable')`, source)
+	return all, err
+}
+
+// DeleteApplication forgets a recorded application, after the user
+// withdrew it on the site. It reports whether one was recorded.
+func (s *Store) DeleteApplication(ctx context.Context, source, id string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM applications WHERE source=? AND listing_id=?`, source, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // Applications lists recorded applications, newest first.
 func (s *Store) Applications(ctx context.Context) ([]Application, error) {
+	return s.applications(ctx, "")
+}
+
+func (s *Store) applications(ctx context.Context, where string, args ...any) ([]Application, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT a.source,a.listing_id,a.applied_at,COALESCE(l.address,''),COALESCE(l.city,r.city,''),COALESCE(l.price,0),COALESCE(l.url,r.url,'')
  FROM applications a LEFT JOIN listings l ON l.source=a.source AND l.id=a.listing_id
- LEFT JOIN listing_refs r ON r.source=a.source AND r.id=a.listing_id ORDER BY a.applied_at DESC,a.source,a.listing_id`)
+ LEFT JOIN listing_refs r ON r.source=a.source AND r.id=a.listing_id
+ LEFT JOIN listing_lifecycle lc ON lc.source=a.source AND lc.listing_id=a.listing_id`+where+`
+ ORDER BY a.applied_at DESC,a.source,a.listing_id`, args...)
 	if err != nil {
 		return nil, err
 	}

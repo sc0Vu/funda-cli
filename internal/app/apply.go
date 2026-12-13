@@ -16,6 +16,7 @@ import (
 	"github.com/sc0vu/funda-cli/internal/logging"
 	"github.com/sc0vu/funda-cli/internal/model"
 	"github.com/sc0vu/funda-cli/internal/monitor"
+	"github.com/sc0vu/funda-cli/internal/sources"
 	"github.com/sc0vu/funda-cli/internal/store"
 )
 
@@ -60,6 +61,9 @@ func runApply(ctx context.Context, s *store.Store, args []string) error {
 		} else {
 			l, l.HasDetails = fresh, true
 		}
+	}
+	if err := warnApplyLimit(ctx, s, l.Source, l.ID); err != nil {
+		return err
 	}
 	message := c.Apply.Render(l)
 	target := l.URL
@@ -206,5 +210,72 @@ func runApplyList(ctx context.Context, s *store.Store, args []string) error {
 	for _, a := range apps {
 		fmt.Printf("%s  %-15s %-10s %-35s %-12s %6.0f  %s\n", a.AppliedAt, a.Source, a.ListingID, a.Address, a.City, a.Price, a.URL)
 	}
+	return nil
+}
+
+// warnApplyLimit prints a warning when the listing's source caps open
+// applications and the applications recorded here already reach the cap.
+// It only warns: the user frees a slot on the site, then runs
+// "funda apply remove". Applications sent outside funda are not counted.
+func warnApplyLimit(ctx context.Context, s *store.Store, source, id string) error {
+	src, err := sources.Get(source)
+	if err != nil {
+		return err
+	}
+	limiter, ok := src.(sources.ApplyLimiter)
+	if !ok {
+		return nil
+	}
+	max, manage, keep := limiter.ApplyLimit()
+	open, err := s.OpenApplications(ctx, source)
+	if err != nil {
+		return err
+	}
+	others := 0
+	for _, a := range open {
+		if a.ListingID != id {
+			others++
+		}
+	}
+	if others < max {
+		return nil
+	}
+	fmt.Printf("warning: %s allows %d open applications and you have %d recorded:\n", source, max, others)
+	for _, a := range open {
+		if a.ListingID != id {
+			fmt.Printf("  %s  %-35s %-12s %s\n", a.AppliedAt[:min(10, len(a.AppliedAt))], a.Address, a.City, a.ListingID)
+		}
+	}
+	fmt.Printf("Remove one at %s (%s), then run: funda apply remove --source %s <listing-id>\n\n", manage, keep, source)
+	return nil
+}
+
+// runApplyRemove forgets a recorded application after the user withdrew it
+// on the site, so it no longer counts toward the site's cap.
+func runApplyRemove(ctx context.Context, s *store.Store, args []string) error {
+	fs := flag.NewFlagSet("apply remove", flag.ContinueOnError)
+	source := fs.String("source", "all", sourceHelp(true))
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return fmt.Errorf("usage: funda apply remove [--source NAME] <listing-id>")
+	}
+	src, id := *source, fs.Arg(0)
+	if src == "all" {
+		l, err := findListing(ctx, s, src, id)
+		if err != nil {
+			return err
+		}
+		src, id = l.Source, l.ID
+	}
+	removed, err := s.DeleteApplication(ctx, src, id)
+	if err != nil {
+		return err
+	}
+	if !removed {
+		return fmt.Errorf("no application recorded for %s %s", src, id)
+	}
+	fmt.Printf("removed application to %s %s from funda (withdraw it on the site yourself)\n", src, id)
 	return nil
 }

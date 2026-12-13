@@ -151,6 +151,20 @@ func (Funda) Fetch(ctx context.Context, profile string, timeout time.Duration, r
 // MVGM scrapes ikwilhuren.nu (rent only, per city).
 type MVGM struct{}
 
+// ApplyLimiter is implemented by sources whose site caps how many open
+// applications one account may have at a time.
+type ApplyLimiter interface {
+	// ApplyLimit returns the cap, the page where the user manages open
+	// applications, and a hint on which ones to keep.
+	ApplyLimit() (max int, manageURL, keepHint string)
+}
+
+// ApplyLimit: ikwilhuren.nu accepts 5 open viewing requests per account.
+func (MVGM) ApplyLimit() (int, string, string) {
+	return 5, "https://ikwilhuren.nu/mijnwoning/",
+		`keep requests that show "Drawing viewing requests closes at ...": they are still in the draw`
+}
+
 func (MVGM) Key() string          { return "mvgm" }
 func (MVGM) Categories() []string { return []string{"rent"} }
 func (MVGM) CityScoped() bool     { return true }

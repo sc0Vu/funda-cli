@@ -456,6 +456,7 @@ written.
 funda apply --config monitor.yaml 44609198      # opens Chrome with the form filled
 funda apply --no-browser 44609198               # only print the message
 funda apply list                                # what you applied to (--json too)
+funda apply remove --source mvgm <listing-id>   # forget one you withdrew on the site
 funda apply fields                              # form values remembered per site
 funda apply fields --clear [--host www.funda.nl]
 ```
@@ -470,7 +471,13 @@ window `apply` opens. The login stays in apply's own Chrome profile, so
 later runs open the form directly. Its form has several steps; each
 profile value goes into the first matching field only, so co-tenant
 fields stay empty, and name prefixes (tussenvoegsel) and initials are
-left for you. If
+left for you. MVGM allows 5 open viewing requests per account: when 5
+applications recorded in funda are still open (listing not removed or
+unavailable), `apply` warns and lists them. Free a slot yourself at
+`ikwilhuren.nu/mijnwoning/` (keep requests that show "Drawing viewing
+requests closes at ...", they are still in the draw), then run
+`funda apply remove --source mvgm <listing-id>`. Requests sent outside
+funda are not counted. If
 the listing's details are missing or older than this feature, `apply`
 fetches them first. The window fills empty, visible form fields, matched by
 field type, name, id and label: your message in the first visible text box

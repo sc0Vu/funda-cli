@@ -67,6 +67,9 @@ func (a App) Run(ctx context.Context, args []string) error {
 		if len(args) > 1 && args[1] == "fields" {
 			return runApplyFields(ctx, s, args[2:])
 		}
+		if len(args) > 1 && args[1] == "remove" {
+			return runApplyRemove(ctx, s, args[2:])
+		}
 		return runApply(ctx, s, args[1:])
 	case "help", "-h", "--help":
 		usage()
@@ -558,6 +561,7 @@ Commands:
   funda apply   [--config monitor.json] [--source NAME] [--no-browser] <listing-id>
                                        fill a listing's contact form in Chrome; you send it
   funda apply list [--json]            listings you applied to
+  funda apply remove [--source S] ID   forget an application you withdrew on the site
   funda apply fields [--host H] [--clear] [--json]
                                        form values remembered from your applications
   funda version                        print the version

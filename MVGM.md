@@ -88,10 +88,20 @@ warns and lists them. Remove one yourself at `ikwilhuren.nu/mijnwoning/`
 still in the draw), then:
 
 ```sh
-funda apply remove --source mvgm <listing-id>
+funda apply remove --source mvgm <listing-id>          # local only
+funda apply remove --site --source mvgm <listing-id>   # also on ikwilhuren.nu
 ```
 
-funda never withdraws a request on the site, and requests sent outside
+With `--site`, funda opens `/mijnwoning/` in apply's Chrome window, finds
+the request whose card links to the listing's `/object/<hash>/`, shows the
+site's text ("Remove your interest in ...") and asks `y/N`. After `y` it
+clicks the trash icon and Yes in the site's confirm dialog
+(`#dataConfirmModal`) and checks the request is gone. Requests still in a
+draw ("Drawing viewing requests closes at ...") are refused unless
+`--force`. Removal on MVGM is permanent.
+
+Opening the viewing-request form marks you as interested ("I am
+interested") even when you send nothing. Requests sent outside
 `funda apply` are not counted.
 
 ## HTTP impersonation

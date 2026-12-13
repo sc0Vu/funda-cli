@@ -3,6 +3,7 @@ package app
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chromedp/chromedp"
 	"github.com/sc0vu/funda-cli/internal/apply"
 	"github.com/sc0vu/funda-cli/internal/browser"
 	"github.com/sc0vu/funda-cli/internal/logging"
@@ -250,26 +252,40 @@ func warnApplyLimit(ctx context.Context, s *store.Store, source, id string) erro
 	return nil
 }
 
-// runApplyRemove forgets a recorded application after the user withdrew it
-// on the site, so it no longer counts toward the site's cap.
+// runApplyRemove forgets a recorded application, so it no longer counts
+// toward the site's cap. With --site it first removes the application on
+// the site itself (sources implementing sources.Withdrawer), after asking.
 func runApplyRemove(ctx context.Context, s *store.Store, args []string) error {
 	fs := flag.NewFlagSet("apply remove", flag.ContinueOnError)
 	source := fs.String("source", "all", sourceHelp(true))
+	site := fs.Bool("site", false, "also remove it on the site, in apply's Chrome window (asks first)")
+	force := fs.Bool("force", false, "with --site: remove even a request that is still in a viewing draw")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return fmt.Errorf("usage: funda apply remove [--source NAME] <listing-id>")
+		return fmt.Errorf("usage: funda apply remove [--source NAME] [--site [--force]] <listing-id>")
 	}
-	src, id := *source, fs.Arg(0)
-	if src == "all" {
+	src, id, url := *source, fs.Arg(0), ""
+	if src == "all" || *site {
 		l, err := findListing(ctx, s, src, id)
 		if err != nil {
 			return err
 		}
-		src, id = l.Source, l.ID
+		src, id, url = l.Source, l.ID, l.URL
+	}
+	if *site {
+		if err := withdrawOnSite(ctx, src, id, url, *force); errors.Is(err, errNotRemoved) {
+			fmt.Println("not removed")
+			return nil
+		} else if err != nil {
+			return err
+		}
 	}
 	removed, err := s.DeleteApplication(ctx, src, id)
+	if *site && err == nil && !removed {
+		return nil // removed on the site; never recorded here
+	}
 	if err != nil {
 		return err
 	}
@@ -277,5 +293,48 @@ func runApplyRemove(ctx context.Context, s *store.Store, args []string) error {
 		return fmt.Errorf("no application recorded for %s %s", src, id)
 	}
 	fmt.Printf("removed application to %s %s from funda (withdraw it on the site yourself)\n", src, id)
+	return nil
+}
+
+// errNotRemoved: the user answered no; nothing changed.
+var errNotRemoved = errors.New("not removed")
+
+// withdrawOnSite removes the application on the source's site in apply's
+// Chrome profile, where the user is logged in. The source asks through
+// askYes before the irreversible click.
+func withdrawOnSite(ctx context.Context, source, id, url string, force bool) error {
+	src, err := sources.Get(source)
+	if err != nil {
+		return err
+	}
+	w, ok := src.(sources.Withdrawer)
+	if !ok {
+		return fmt.Errorf("%s: removing on the site is not supported; remove it there yourself, then run apply remove without --site", source)
+	}
+	profile, err := apply.ProfileDir()
+	if err != nil {
+		return err
+	}
+	session, err := browser.Open(ctx, w.WithdrawURL(), profile, browser.Options{})
+	if err != nil {
+		return err
+	}
+	defer session.Close()
+	run := func(js string) (string, error) {
+		return chromedp.Run(session.Context(), chromedp.Evaluate[string](js))
+	}
+	declined := false
+	confirm := func(desc string) bool {
+		ok := askYes(os.Stdin, os.Stdout, fmt.Sprintf("%s on %s (%s)? This cannot be undone. [y/N]: ", desc, source, id))
+		declined = !ok
+		return ok
+	}
+	if err := w.Withdraw(ctx, url, force, run, confirm); err != nil {
+		if declined {
+			return errNotRemoved
+		}
+		return err
+	}
+	fmt.Printf("removed on the site: %s %s\n", source, id)
 	return nil
 }

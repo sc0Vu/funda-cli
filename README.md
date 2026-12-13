@@ -457,6 +457,7 @@ funda apply --config monitor.yaml 44609198      # opens Chrome with the form fil
 funda apply --no-browser 44609198               # only print the message
 funda apply list                                # what you applied to (--json too)
 funda apply remove --source mvgm <listing-id>   # forget one you withdrew on the site
+funda apply remove --site --source mvgm <id>    # remove it on ikwilhuren.nu too (asks first)
 funda apply fields                              # form values remembered per site
 funda apply fields --clear [--host www.funda.nl]
 ```
@@ -476,7 +477,15 @@ applications recorded in funda are still open (listing not removed or
 unavailable), `apply` warns and lists them. Free a slot yourself at
 `ikwilhuren.nu/mijnwoning/` (keep requests that show "Drawing viewing
 requests closes at ...", they are still in the draw), then run
-`funda apply remove --source mvgm <listing-id>`. Requests sent outside
+`funda apply remove --source mvgm <listing-id>`. Or let funda remove it:
+`funda apply remove --site --source mvgm <listing-id>` opens
+`/mijnwoning/` in apply's Chrome window, finds that listing's interest or
+viewing request, shows the site's own text ("Remove your interest in ...")
+and asks `y/N`. Only after `y` does it click the trash icon and Yes in the
+site's dialog, then it checks the request is gone. It refuses requests
+still in a draw unless you add `--force`. Removal on MVGM is permanent.
+Opening the viewing-request form (as `apply` does) already marks you as
+interested in the listing, even if you send nothing. Requests sent outside
 funda are not counted. If
 the listing's details are missing or older than this feature, `apply`
 fetches them first. The window fills empty, visible form fields, matched by

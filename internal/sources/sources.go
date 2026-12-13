@@ -159,6 +159,25 @@ type ApplyLimiter interface {
 	ApplyLimit() (max int, manageURL, keepHint string)
 }
 
+// Withdrawer is implemented by sources where funda can remove the user's
+// application on the site itself, in apply's logged-in browser.
+type Withdrawer interface {
+	// WithdrawURL is the page Withdraw expects to run on.
+	WithdrawURL() string
+	// Withdraw removes the application for listing (URL or ID). run
+	// evaluates JavaScript in the browser; confirm gets the site's own
+	// description before the irreversible step and aborts on false. A
+	// request still in progress on the site (a draw) is refused unless
+	// force is set.
+	Withdraw(ctx context.Context, listing string, force bool, run func(js string) (string, error), confirm func(desc string) bool) error
+}
+
+func (MVGM) WithdrawURL() string { return mvgm.ManageURL }
+
+func (MVGM) Withdraw(ctx context.Context, listing string, force bool, run func(string) (string, error), confirm func(string) bool) error {
+	return mvgm.Withdraw(ctx, listing, force, run, confirm)
+}
+
 // ApplyLimit: ikwilhuren.nu accepts 5 open viewing requests per account.
 func (MVGM) ApplyLimit() (int, string, string) {
 	return 5, "https://ikwilhuren.nu/mijnwoning/",

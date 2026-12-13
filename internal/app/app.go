@@ -561,7 +561,9 @@ Commands:
   funda apply   [--config monitor.json] [--source NAME] [--no-browser] <listing-id>
                                        fill a listing's contact form in Chrome; you send it
   funda apply list [--json]            listings you applied to
-  funda apply remove [--source S] ID   forget an application you withdrew on the site
+  funda apply remove [--source S] [--site [--force]] ID
+                                       forget an application; --site also removes it
+                                       on the site (MVGM), after asking
   funda apply fields [--host H] [--clear] [--json]
                                        form values remembered from your applications
   funda version                        print the version

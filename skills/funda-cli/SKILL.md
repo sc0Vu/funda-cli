@@ -142,7 +142,9 @@ is the exception: one listing per flat (IDs like
   `apply` config takes optional `first_name`/`last_name`. MVGM allows 5
   open requests: `apply` warns at 5 recorded open ones; after the user
   removes one at ikwilhuren.nu/mijnwoning/, `funda apply remove --source
-  mvgm <id>` forgets it locally. funda never withdraws on the site.
+  mvgm <id>` forgets it locally. `--site` also removes it on ikwilhuren.nu
+  after a y/N prompt (irreversible; refuses requests in a draw without
+  `--force`); run it only when the user names the listing and asks.
   `funda apply --no-browser <id>` prints the
   message from the config's `apply` template; `funda apply list --json`
   lists recorded applications (`source`, `listing_id`, `applied_at`,

@@ -68,6 +68,7 @@ func (srv Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/applications", srv.listApplications)
 	mux.HandleFunc("POST /api/v1/apply/{source}/{id}", srv.action(srv.startApply))
 	mux.HandleFunc("POST /api/v1/apply/{source}/{id}/finish", srv.action(srv.finishApply))
+	mux.HandleFunc("POST /api/v1/apply/{source}/{id}/auto", srv.action(srv.autoApply))
 	mux.HandleFunc("DELETE /api/v1/applications/{source}/{id}", srv.action(srv.forgetApplication))
 	mux.HandleFunc("POST /api/v1/applications/{source}/{id}/withdraw", srv.action(srv.prepareWithdraw))
 	mux.HandleFunc("POST /api/v1/withdrawals/{token}", srv.action(srv.confirmWithdraw))
@@ -367,6 +368,8 @@ type SourceInfo struct {
 	ApplyLimit int `json:"apply_limit,omitempty"`
 	// Withdraw reports whether funda can remove an application on the site.
 	Withdraw bool `json:"withdraw,omitempty"`
+	// AutoApply reports whether funda can send an application by itself.
+	AutoApply bool `json:"auto_apply,omitempty"`
 }
 
 func (srv Server) listSources(w http.ResponseWriter, r *http.Request) {
@@ -381,6 +384,7 @@ func (srv Server) listSources(w http.ResponseWriter, r *http.Request) {
 			info.ApplyLimit, _, _ = l.ApplyLimit()
 		}
 		_, info.Withdraw = s.(sources.Withdrawer)
+		_, info.AutoApply = s.(sources.AutoApplier)
 		out = append(out, info)
 	}
 	writeJSON(w, http.StatusOK, out)

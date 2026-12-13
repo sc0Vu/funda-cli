@@ -145,6 +145,12 @@ is the exception: one listing per flat (IDs like
   mvgm <id>` forgets it locally. `--site` also removes it on ikwilhuren.nu
   after a y/N prompt (irreversible; refuses requests in a draw without
   `--force`); run it only when the user names the listing and asks.
+  `funda apply --auto <id>` (MVGM only) SENDS a viewing request without
+  the user, using details saved in their ikwilhuren.nu account, and may
+  first remove requests whose draw ended without an invitation; run it
+  only when the user asks for that listing. `--dry-run` sends and removes
+  nothing. Watch field `auto_apply: true` does it for each new MVGM match;
+  add it only when the user asks.
   `funda apply --no-browser <id>` prints the
   message from the config's `apply` template; `funda apply list --json`
   lists recorded applications (`source`, `listing_id`, `applied_at`,

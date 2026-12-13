@@ -346,6 +346,19 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 			if drop != "" {
 				events = append(events, [2]string{"price_drop", drop})
 			}
+			note := ""
+			if w.AutoApply {
+				applied, n, err := monitorAutoApply(ctx, s, w.Name, l, generation)
+				if err != nil {
+					return err
+				}
+				note = n
+				if applied {
+					// One alert says it all; the listing is now applied
+					// and gets no further alerts.
+					events = [][2]string{{"auto_applied", strconv.Itoa(generation)}}
+				}
+			}
 			for _, event := range events {
 				eventType, eventKey := event[0], event[1]
 				for _, name := range w.Notify {
@@ -363,7 +376,7 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 					if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
 						details = &d
 					}
-					message := alert.Format(w.Name, eventType, eventKey, l, details)
+					message := note + alert.Format(w.Name, eventType, eventKey, l, details)
 					sendErr := monitor.Send(ctx, c.Providers[name], message)
 					// Record the outcome even if Ctrl+C arrived during Send:
 					// a job left "sending" would be resent after 3 minutes.
@@ -438,4 +451,42 @@ func writeMonitorHeartbeat(path string) error {
 		return fmt.Errorf("commit monitoring heartbeat: %w", err)
 	}
 	return nil
+}
+
+// autoApplyJob is the notification_jobs provider name under which
+// automatic applications are tracked: one job per watch, listing and
+// generation, retried with the jobs' backoff (at most 5 attempts) and
+// listed in the alert history.
+const autoApplyJob = "auto_apply"
+
+// monitorAutoApply applies to l for watch if its auto-apply job is due.
+// applied reports a sent application; note is a line for this cycle's
+// alerts (why it failed, or what it removed). Only store errors are
+// returned; a failed application is recorded on the job.
+func monitorAutoApply(ctx context.Context, s *store.Store, watch string, l model.Listing, generation int) (applied bool, note string, err error) {
+	key := strconv.Itoa(generation)
+	if err := s.QueueJob(ctx, watch, l.Source, l.ID, autoApplyJob, generation, "auto_apply", key); err != nil {
+		return false, "", err
+	}
+	claimed, err := s.ClaimJob(ctx, watch, l.Source, l.ID, autoApplyJob, generation, "auto_apply", key)
+	if err != nil || !claimed {
+		return false, "", err
+	}
+	log := logging.From(ctx)
+	sent, removed, applyErr := autoApply(ctx, s, l, false, defaultDrawGrace)
+	if applyErr == nil && !sent {
+		applyErr = errors.New("not sent")
+	}
+	if err := s.CompleteJob(context.WithoutCancel(ctx), watch, l.Source, l.ID, autoApplyJob, generation, "auto_apply", key, applyErr); err != nil {
+		return false, "", err
+	}
+	if len(removed) > 0 {
+		note = fmt.Sprintf("🗑 Removed %d request(s) on %s whose draw ended without an invitation.\n", len(removed), l.Source)
+	}
+	if applyErr != nil {
+		log.Warn("automatic application failed", "watch", watch, "listing", l.Source+"/"+l.ID, "err", applyErr)
+		return false, note + "⚠️ Automatic application failed: " + applyErr.Error() + "\n", nil
+	}
+	log.Info("applied automatically", "watch", watch, "listing", l.Source+"/"+l.ID)
+	return true, note, nil
 }

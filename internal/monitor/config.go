@@ -82,6 +82,11 @@ type Watch struct {
 	MinArea     float64    `json:"min_area"`
 	MinBedrooms int        `json:"min_bedrooms"`
 	Notify      []string   `json:"notify"`
+	// AutoApply sends an application to each new or reopened match without
+	// the user clicking through the form, for sources that support it
+	// (sources.AutoApplier). It uses apply's Chrome profile, where the user
+	// is logged in to the site.
+	AutoApply bool `json:"auto_apply,omitempty"`
 }
 
 // StringList decodes a list whose items may be strings or numbers, so an
@@ -214,6 +219,9 @@ func Load(path string) (Config, error) {
 		}
 		if !sources.Supports(src, w.Category) {
 			return c, fmt.Errorf("watch %s: %s supports %s only", w.Name, src.Key(), strings.Join(src.Categories(), ", "))
+		}
+		if _, ok := src.(sources.AutoApplier); w.AutoApply && !ok {
+			return c, fmt.Errorf("watch %s: auto_apply is not supported for %s", w.Name, src.Key())
 		}
 		if w.MaxPrice < 0 || w.MinArea < 0 || w.MinBedrooms < 0 {
 			return c, fmt.Errorf("watch %s: negative filters", w.Name)

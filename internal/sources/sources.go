@@ -172,6 +172,29 @@ type Withdrawer interface {
 	Withdraw(ctx context.Context, listing string, force bool, run func(js string) (string, error), confirm func(desc string) bool) error
 }
 
+// AutoApplier is implemented by sources where funda can send an
+// application without the user clicking through the form, because the
+// site prefills it from the user's account.
+type AutoApplier interface {
+	// AutoApply sends the application for listing (URL or ID) in apply's
+	// logged-in browser: nav opens a URL, run evaluates JavaScript. It may
+	// first remove requests that can no longer succeed (removed reports
+	// their listing IDs or URLs, as the source names them). dryRun sends
+	// and removes nothing.
+	AutoApply(ctx context.Context, listing string, dryRun bool, grace time.Duration, nav func(string) error,
+		run func(string) (string, error), log func(string, ...any)) (removed []string, sent bool, err error)
+}
+
+func (MVGM) AutoApply(ctx context.Context, listing string, dryRun bool, grace time.Duration, nav func(string) error,
+	run func(string) (string, error), log func(string, ...any)) ([]string, bool, error) {
+	res, err := mvgm.AutoApply(ctx, listing, dryRun, grace, nav, run, log)
+	var removed []string
+	for _, r := range res.Removed {
+		removed = append(removed, r.Hash)
+	}
+	return removed, res.Sent, err
+}
+
 func (MVGM) WithdrawURL() string { return mvgm.ManageURL }
 
 func (MVGM) Withdraw(ctx context.Context, listing string, force bool, run func(string) (string, error), confirm func(string) bool) error {

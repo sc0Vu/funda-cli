@@ -1,0 +1,200 @@
+package mvgm
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestParseCloses(t *testing.T) {
+	now := time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC)
+	got := parseCloses("09:00 14-12", now)
+	want := time.Date(2026, 12, 14, 9, 0, 0, 0, amsterdam)
+	if !got.Equal(want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	// Early January: a draw that closed on 30 December was last year.
+	jan := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	if got := parseCloses("17:30 30-12", jan); got.Year() != 2026 {
+		t.Errorf("year: got %v", got)
+	}
+	if !parseCloses("soon", now).IsZero() {
+		t.Error("parsed junk")
+	}
+}
+
+func TestReqLost(t *testing.T) {
+	closed := time.Date(2026, 12, 14, 9, 0, 0, 0, amsterdam)
+	now := closed.Add(30 * time.Hour)
+	for _, tc := range []struct {
+		r    Req
+		lost bool
+	}{
+		{Req{Stage: StageRequest, ClosesAt: closed}, true},
+		{Req{Stage: StageRequest, ClosesAt: closed.Add(10 * time.Hour)}, false}, // within grace
+		{Req{Stage: StageRequest}, false},                                       // no draw date
+		{Req{Stage: "uitnodiging", ClosesAt: closed}, false},                    // invited
+		{Req{Stage: StageInterest, ClosesAt: closed}, false},
+	} {
+		if got := tc.r.Lost(now, 24*time.Hour); got != tc.lost {
+			t.Errorf("%+v: lost=%v, want %v", tc.r, got, tc.lost)
+		}
+	}
+	if (Req{Stage: StageInterest}).Open() || !(Req{Stage: "uitnodiging"}).Open() {
+		t.Error("Open")
+	}
+}
+
+// fakeSite plays /mijnwoning/ and the 4-step form for AutoApply.
+type fakeSite struct {
+	url      string
+	requests []Req
+	step     int    // index into steps while on the form
+	stuckAt  string // step that does not advance
+	sent     bool
+	ticked   bool
+	modal    bool
+	removed  []string
+}
+
+// withdraw plays Withdraw's scripts on /mijnwoning/.
+func (f *fakeSite) withdraw(js string) (string, bool) {
+	switch {
+	case strings.Contains(js, "verwijderkandidatuur") && strings.Contains(js, "inDraw"):
+		for _, r := range f.requests {
+			if strings.Contains(js, `/object/`+r.Hash+`"]`) {
+				return `{"found":true,"label":"x","uuid":"u` + r.Hash + `","inDraw":true,"login":false,"ready":true}`, true
+			}
+		}
+		return `{"found":false,"login":false,"ready":true}`, true
+	case strings.Contains(js, "a.click()"):
+		f.modal = true
+		return "true", true
+	case strings.Contains(js, "dataConfirmModal.show") && strings.Contains(js, "String(!!"):
+		return map[bool]string{true: "true", false: "false"}[f.modal], true
+	case f.modal && strings.Contains(js, "button[type=submit]"):
+		f.modal = false
+		for i, r := range f.requests {
+			if strings.Contains(js, "u"+r.Hash) {
+				f.removed = append(f.removed, r.Hash)
+				f.requests = append(f.requests[:i], f.requests[i+1:]...)
+				break
+			}
+		}
+		return "ok", true
+	}
+	return "", false
+}
+
+func (f *fakeSite) nav(u string) error {
+	f.url = u
+	f.step = 0
+	return nil
+}
+
+func (f *fakeSite) run(js string) (string, error) {
+	if out, ok := f.withdraw(js); ok {
+		return out, nil
+	}
+	switch {
+	case strings.Contains(js, "requests: out"):
+		b, _ := json.Marshal(map[string]any{"login": false, "ready": true, "requests": f.requests})
+		return string(b), nil
+	case strings.Contains(js, "#naw, #woonwerk"):
+		st := map[string]any{"ready": true, "step": "", "errors": []string{}}
+		switch {
+		case f.sent:
+			st["done"] = true
+		case f.step < len(steps):
+			st["step"] = steps[f.step]
+		}
+		if f.stuckAt != "" && f.step < len(steps) && steps[f.step] == f.stuckAt {
+			st["errors"] = []string{"This field is required"}
+		}
+		b, _ := json.Marshal(st)
+		return string(b), nil
+	case strings.Contains(js, "#verklaring input[type=checkbox]"):
+		f.ticked = strings.Contains(js, `name="obj703f09ef368b25848f13b221cebd862e"`)
+		return "true", nil
+	case strings.Contains(js, "button[type=submit]"):
+		if steps[f.step] == f.stuckAt {
+			return "ok", nil
+		}
+		if steps[f.step] == "verklaring" {
+			f.sent = true
+			f.requests = append(f.requests, Req{Hash: "703f09ef368b25848f13b221cebd862e", Stage: StageRequest})
+		}
+		f.step++
+		return "ok", nil
+	}
+	return "", errors.New("unexpected script")
+}
+
+const deadHash = "deaddeaddeaddeaddeaddeaddeaddead"
+
+func noLog(string, ...any) {}
+
+func TestAutoApply(t *testing.T) {
+	stepPause = 0
+	ctx := context.Background()
+
+	site := &fakeSite{requests: []Req{{Hash: "aaaa", Stage: StageRequest, Closes: "09:00 14-12"}}}
+	res, err := AutoApply(ctx, testListing, false, 24*time.Hour, site.nav, site.run, noLog)
+	if err != nil || !res.Sent || !site.ticked || res.Open != 1 {
+		t.Fatalf("send: res=%+v err=%v ticked=%v", res, err, site.ticked)
+	}
+	if !strings.Contains(site.url, "/mijnwoning/") {
+		t.Errorf("did not verify on mijnwoning: %s", site.url)
+	}
+
+	dry := &fakeSite{}
+	if res, err := AutoApply(ctx, testListing, true, time.Hour, dry.nav, dry.run, noLog); err != nil || res.Sent || dry.sent {
+		t.Errorf("dry run sent: %+v %v", res, err)
+	}
+
+	full := &fakeSite{}
+	for i := 0; i < MaxOpen; i++ {
+		full.requests = append(full.requests, Req{Hash: strings.Repeat("b", i+1), Stage: StageRequest})
+	}
+	if _, err := AutoApply(ctx, testListing, false, time.Hour, full.nav, full.run, noLog); !errors.Is(err, ErrSlotsFull) {
+		t.Errorf("full: %v", err)
+	}
+
+	again := &fakeSite{requests: []Req{{Hash: "703f09ef368b25848f13b221cebd862e", Stage: StageRequest}}}
+	if _, err := AutoApply(ctx, testListing, false, time.Hour, again.nav, again.run, noLog); !errors.Is(err, ErrAlreadyRequested) {
+		t.Errorf("again: %v", err)
+	}
+	// An interest only (form opened, nothing sent) does not count.
+	interest := &fakeSite{requests: []Req{{Hash: "703f09ef368b25848f13b221cebd862e", Stage: StageInterest}}}
+	if res, err := AutoApply(ctx, testListing, false, time.Hour, interest.nav, interest.run, noLog); err != nil || !res.Sent {
+		t.Errorf("interest: %+v %v", res, err)
+	}
+
+	// Five open, one a lost draw: it is removed, then the form is sent.
+	lost := &fakeSite{requests: []Req{{Hash: deadHash, Stage: StageRequest, Closes: time.Now().In(amsterdam).Add(-72 * time.Hour).Format("15:04 2-1")}}}
+	for i := 1; i < MaxOpen; i++ {
+		lost.requests = append(lost.requests, Req{Hash: strings.Repeat("c", i), Stage: "uitnodiging"})
+	}
+	res, err = AutoApply(ctx, testListing, false, 24*time.Hour, lost.nav, lost.run, noLog)
+	if err != nil || !res.Sent || len(res.Removed) != 1 || res.Removed[0].Hash != deadHash || strings.Join(lost.removed, ",") != deadHash {
+		t.Errorf("lost draw: res=%+v err=%v removed=%v", res, err, lost.removed)
+	}
+	// A dry run removes nothing.
+	lostDry := &fakeSite{requests: []Req{{Hash: deadHash, Stage: StageRequest, Closes: time.Now().In(amsterdam).Add(-72 * time.Hour).Format("15:04 2-1")}}}
+	if _, err := AutoApply(ctx, testListing, true, 24*time.Hour, lostDry.nav, lostDry.run, noLog); err != nil || len(lostDry.removed) != 0 {
+		t.Errorf("dry run removed: %v %v", lostDry.removed, err)
+	}
+
+	stuck := &fakeSite{stuckAt: "documenten"}
+	_, err = AutoApply(ctx, testListing, false, time.Hour, stuck.nav, stuck.run, noLog)
+	if err == nil || !strings.Contains(err.Error(), "documenten needs your input: This field is required") || stuck.sent {
+		t.Errorf("stuck: %v", err)
+	}
+
+	if _, err := AutoApply(ctx, "https://www.funda.nl/x/1/", false, time.Hour, stuck.nav, stuck.run, noLog); err == nil {
+		t.Error("non-MVGM listing accepted")
+	}
+}

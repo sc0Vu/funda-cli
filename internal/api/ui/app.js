@@ -507,7 +507,17 @@ function applyPanel(l, src) {
           h("button", { onclick: () => finish(false) }, "Not sent, close Chrome")));
     } catch (e) { idle(start); fail(e); }
   } }, "Apply in Chrome");
-  show(h("div", { class: "row" }, start, src.apply_limit ? h("span", { class: "muted" }, `${l.source} allows ${src.apply_limit} open applications`) : null));
+  const auto = src.auto_apply && h("button", { onclick: async () => {
+    if (!confirm(`Send a viewing request for ${title(l)} now, with the details and documents saved in your ${l.source} account?\n\n`
+      + "funda first removes requests whose draw ended more than a day ago without an invitation, to free a slot.")) return;
+    busy(auto, "Applying…");
+    try {
+      const res = await post(`apply/${encodeURIComponent(l.source)}/${encodeURIComponent(l.id)}/auto`, { dry_run: false });
+      if (res.removed.length) alert(`Removed ${res.removed.length} request(s) whose draw ended without an invitation.`);
+      reload();
+    } catch (e) { idle(auto); fail(e); }
+  } }, "Apply automatically");
+  show(h("div", { class: "row" }, start, auto, src.apply_limit ? h("span", { class: "muted" }, `${l.source} allows ${src.apply_limit} open applications`) : null));
   return box;
 }
 

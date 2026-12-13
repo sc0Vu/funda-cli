@@ -93,6 +93,8 @@ func eventLabel(eventType string) string {
 		return "Back on the market"
 	case "price_drop":
 		return "Price drop"
+	case "auto_applied":
+		return "Applied automatically"
 	}
 	return eventType
 }

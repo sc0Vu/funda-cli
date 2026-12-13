@@ -477,6 +477,7 @@ funda apply --no-browser 44609198               # only print the message
 funda apply list                                # what you applied to (--json too)
 funda apply remove --source mvgm <listing-id>   # forget one you withdrew on the site
 funda apply remove --site --source mvgm <id>    # remove it on ikwilhuren.nu too (asks first)
+funda apply --source mvgm --auto <id>           # MVGM: send it without clicking (--dry-run to try)
 funda apply fields                              # form values remembered per site
 funda apply fields --clear [--host www.funda.nl]
 ```
@@ -503,6 +504,11 @@ viewing request, shows the site's own text ("Remove your interest in ...")
 and asks `y/N`. Only after `y` does it click the trash icon and Yes in the
 site's dialog, then it checks the request is gone. It refuses requests
 still in a draw unless you add `--force`. Removal on MVGM is permanent.
+`funda apply --auto` sends an MVGM viewing request by itself, using the
+details and documents saved in your ikwilhuren.nu account, and first
+removes requests whose draw ended without an invitation. A watch with
+`auto_apply: true` does it for each new match. See
+[MVGM.md](MVGM.md#apply-automatically) before turning it on.
 Opening the viewing-request form (as `apply` does) already marks you as
 interested in the listing, even if you send nothing. Requests sent outside
 funda are not counted. If

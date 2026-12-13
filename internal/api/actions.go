@@ -29,6 +29,9 @@ type Actions interface {
 	PrepareWithdraw(ctx context.Context, source, id string, force bool) (token, description string, err error)
 	// ConfirmWithdraw answers a prepared removal; true removes it.
 	ConfirmWithdraw(ctx context.Context, token string, confirm bool) error
+	// AutoApply sends the application without the user clicking through
+	// the form (sources.AutoApplier); dryRun sends and removes nothing.
+	AutoApply(ctx context.Context, source, id string, dryRun bool) (AutoApplied, error)
 }
 
 // ApplyLimit is a source's cap on open applications.
@@ -198,4 +201,30 @@ func (srv Server) confirmWithdraw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"removed": body.Confirm})
+}
+
+// AutoApplied is the result of an automatic application.
+type AutoApplied struct {
+	Sent    bool     `json:"sent"`
+	DryRun  bool     `json:"dry_run"`
+	Removed []string `json:"removed"` // requests removed to free a slot
+}
+
+func (srv Server) autoApply(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		DryRun bool `json:"dry_run"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "body must be {\"dry_run\": true|false}")
+		return
+	}
+	res, err := srv.Actions.AutoApply(r.Context(), r.PathValue("source"), r.PathValue("id"), body.DryRun)
+	if err != nil {
+		srv.actionError(w, r, err)
+		return
+	}
+	if res.Removed == nil {
+		res.Removed = []string{}
+	}
+	writeJSON(w, http.StatusOK, res)
 }

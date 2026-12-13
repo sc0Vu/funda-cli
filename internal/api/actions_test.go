@@ -58,6 +58,11 @@ func (f *fakeActions) ConfirmWithdraw(_ context.Context, token string, ok bool) 
 	return nil
 }
 
+func (f *fakeActions) AutoApply(_ context.Context, source, id string, dryRun bool) (AutoApplied, error) {
+	f.calls = append(f.calls, "auto "+source+"/"+id)
+	return AutoApplied{Sent: !dryRun, DryRun: dryRun}, nil
+}
+
 func actionServer(t *testing.T) (*httptest.Server, *fakeActions) {
 	t.Helper()
 	ts, s := newTestServer(t)
@@ -133,7 +138,13 @@ func TestApplyFlow(t *testing.T) {
 		t.Errorf("applications: %+v", apps)
 	}
 	send(t, ts, "DELETE", "/api/v1/applications/mvgm/3", "", ok, http.StatusOK, nil)
-	if strings.Join(f.calls, ";") != "apply mvgm/3;apply mvgm/busy;finish mvgm/3;forget mvgm/3" {
+	var auto AutoApplied
+	send(t, ts, "POST", "/api/v1/apply/mvgm/3/auto", `{"dry_run":true}`, ok, http.StatusOK, &auto)
+	if auto.Sent || !auto.DryRun || auto.Removed == nil {
+		t.Errorf("auto: %+v", auto)
+	}
+	send(t, ts, "POST", "/api/v1/apply/mvgm/3/auto", "", nil, http.StatusForbidden, nil)
+	if strings.Join(f.calls, ";") != "apply mvgm/3;apply mvgm/busy;finish mvgm/3;forget mvgm/3;auto mvgm/3" {
 		t.Errorf("calls: %v", f.calls)
 	}
 }

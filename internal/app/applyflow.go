@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -350,4 +351,78 @@ func newToken() string {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// defaultDrawGrace is how long after a draw closes a request that was not
+// invited counts as lost and may be removed to free a slot.
+const defaultDrawGrace = 24 * time.Hour
+
+// autoApply sends an application without the user clicking through the
+// form, for sources that support it (sources.AutoApplier), in apply's
+// Chrome profile. Requests the source removed to free a slot are forgotten
+// locally; a sent application is recorded. dryRun sends nothing.
+func autoApply(ctx context.Context, s *store.Store, l model.Listing, dryRun bool, grace time.Duration) (sent bool, removed []string, err error) {
+	src, err := sources.Get(l.Source)
+	if err != nil {
+		return false, nil, err
+	}
+	aa, ok := src.(sources.AutoApplier)
+	if !ok {
+		return false, nil, fmt.Errorf("%s: automatic applications are not supported", l.Source)
+	}
+	profile, err := apply.ProfileDir()
+	if err != nil {
+		return false, nil, err
+	}
+	sess, err := browser.Open(ctx, "about:blank", profile, browser.Options{})
+	if err != nil {
+		return false, nil, err
+	}
+	defer sess.Close()
+	nav := func(u string) error { _, err := chromedp.Run(sess.Context(), chromedp.Navigate(u)); return err }
+	run := func(js string) (string, error) { return chromedp.Run(sess.Context(), chromedp.Evaluate[string](js)) }
+	log := logging.From(ctx)
+	removed, sent, err = aa.AutoApply(ctx, l.URL, dryRun, grace, nav, run, func(msg string, args ...any) {
+		log.Info(msg, append([]any{"source", l.Source, "listing", l.ID}, args...)...)
+	})
+	if len(removed) > 0 {
+		forgetRemoved(ctx, s, l.Source, removed)
+	}
+	if err != nil || !sent || dryRun {
+		return sent, removed, err
+	}
+	_, err = recordApplication(ctx, s, l.Source, l.ID, nil)
+	return true, removed, err
+}
+
+// forgetRemoved forgets the recorded applications whose listing ID or URL
+// ends with one of the removed keys (the source's own IDs, e.g. MVGM
+// object hashes).
+func forgetRemoved(ctx context.Context, s *store.Store, source string, removed []string) {
+	apps, err := s.OpenApplications(ctx, source)
+	if err != nil {
+		return
+	}
+	for _, a := range apps {
+		for _, key := range removed {
+			if key != "" && (strings.HasSuffix(a.ListingID, key) || strings.Contains(a.URL, key)) {
+				_, _ = s.DeleteApplication(ctx, source, a.ListingID)
+			}
+		}
+	}
+}
+
+// AutoApply sends the application by itself (see autoApply), holding the
+// browser like Apply does.
+func (u *uiActions) AutoApply(ctx context.Context, source, id string, dryRun bool) (api.AutoApplied, error) {
+	l, err := u.listing(ctx, source, id)
+	if err != nil {
+		return api.AutoApplied{}, err
+	}
+	if err := u.claim("applying automatically to " + l.Source + "|" + l.ID); err != nil {
+		return api.AutoApplied{}, err
+	}
+	defer u.release()
+	sent, removed, err := autoApply(ctx, u.store, l, dryRun, defaultDrawGrace)
+	return api.AutoApplied{Sent: sent, DryRun: dryRun, Removed: removed}, err
 }

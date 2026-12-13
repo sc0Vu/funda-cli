@@ -10,11 +10,13 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/chromedp/chromedp"
 	"github.com/sc0vu/funda-cli/internal/apply"
 	"github.com/sc0vu/funda-cli/internal/browser"
 	"github.com/sc0vu/funda-cli/internal/logging"
+	"github.com/sc0vu/funda-cli/internal/model"
 	"github.com/sc0vu/funda-cli/internal/monitor"
 	"github.com/sc0vu/funda-cli/internal/sources"
 	"github.com/sc0vu/funda-cli/internal/store"
@@ -29,11 +31,14 @@ func runApply(ctx context.Context, s *store.Store, args []string) error {
 	path := fs.String("config", monitor.DefaultPath(), "monitor config path with an apply section")
 	source := fs.String("source", "all", sourceHelp(true))
 	noBrowser := fs.Bool("no-browser", false, "only print the message; do not open Chrome")
+	auto := fs.Bool("auto", false, "send the application without clicking through the form (MVGM; uses the details saved in your account)")
+	dryRun := fs.Bool("dry-run", false, "with --auto: go through the form but do not send, and remove nothing")
+	grace := fs.Duration("draw-grace", defaultDrawGrace, "with --auto: a request not invited this long after its draw closed may be removed to free a slot")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return fmt.Errorf("usage: funda apply [--config FILE] [--source NAME] [--no-browser] <listing-id>")
+		return fmt.Errorf("usage: funda apply [--config FILE] [--source NAME] [--no-browser | --auto [--dry-run]] <listing-id>")
 	}
 	c, err := monitor.Load(*path)
 	if err != nil {
@@ -51,6 +56,9 @@ func runApply(ctx context.Context, s *store.Store, args []string) error {
 		return err
 	} else if at != "" {
 		log.Warn("already applied to this listing", "source", l.Source, "id", l.ID, "applied_at", at)
+	}
+	if *auto {
+		return runAutoApply(ctx, s, l, *dryRun, *grace)
 	}
 	l, message, target := prepareApply(ctx, s, *c.Apply, l)
 	if err := warnApplyLimit(ctx, s, l.Source, l.ID); err != nil {
@@ -273,5 +281,25 @@ func withdrawOnSite(ctx context.Context, source, id, url string, force bool) err
 		return err
 	}
 	fmt.Printf("removed on the site: %s %s\n", source, id)
+	return nil
+}
+
+func runAutoApply(ctx context.Context, s *store.Store, l model.Listing, dryRun bool, grace time.Duration) error {
+	if l.URL == "" {
+		return fmt.Errorf("%s %s has no URL", l.Source, l.ID)
+	}
+	sent, removed, err := autoApply(ctx, s, l, dryRun, grace)
+	for _, r := range removed {
+		fmt.Printf("removed lost draw on the site: %s\n", r)
+	}
+	if err != nil {
+		return err
+	}
+	switch {
+	case dryRun:
+		fmt.Printf("dry run: went through the form for %s, %s; nothing sent\n", l.Address, l.City)
+	case sent:
+		fmt.Printf("applied automatically to %s, %s (%s %s); recorded\n", l.Address, l.City, l.Source, l.ID)
+	}
 	return nil
 }

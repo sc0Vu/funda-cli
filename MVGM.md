@@ -104,6 +104,41 @@ Opening the viewing-request form marks you as interested ("I am
 interested") even when you send nothing. Requests sent outside
 `funda apply` are not counted.
 
+### Apply automatically
+
+```sh
+funda apply --source mvgm --auto --dry-run <listing-id>   # walk the form, send nothing
+funda apply --source mvgm --auto <listing-id>             # send it
+```
+
+MVGM prefills every step of its viewing-request form from your account:
+your details, your work and income, and the documents uploaded with an
+earlier request. Send one request by hand first, so the site has them.
+With `--auto`, funda opens the form in apply's Chrome window and clicks
+**Save and next** on each step. On the declaration step it ticks only
+this listing; the "similar homes" MVGM offers keep the site's choice.
+Then it clicks **Send form** and checks `/mijnwoning/` shows the request.
+If a step does not advance (something required is empty, a new document
+is asked), it stops with the site's message and sends nothing.
+
+Before sending, funda frees slots: a viewing request whose draw closed
+more than a day ago (`--draw-grace`, default `24h`) and that was not
+invited ("Request viewing" status, no invitation) has lost the draw, and
+funda removes it on the site. It never removes requests still in a draw
+or later stages (invitation, viewing, offer, contract). If 5 requests
+are still open after that, it stops. It also stops if the listing
+already has a request. `--dry-run` goes up to the declaration step
+without sending and removes nothing.
+
+In the monitor, `auto_apply: true` on an MVGM watch does this for each
+new or reopened match. The match's alert becomes "Applied automatically"
+on success. On failure, the alert says why, and funda tries again with
+the alert backoff, at most 5 times. Attempts show in the alert history
+as provider `auto_apply`. `--no-notify` turns it off. The monitor needs
+a desktop with Chrome and your login in apply's Chrome profile, so this
+does not work in the Docker image. The web UI has an **Apply
+automatically** button on MVGM listings.
+
 ## HTTP impersonation
 
 MVGM uses the same `internal/client` package as Funda, so the existing

@@ -346,7 +346,10 @@ funda watch --config examples/monitor.json
 ```
 
 Use `funda check` from cron or a systemd timer; `watch` is a long-running
-process. Do not run concurrent checks against the same database. The first
+process. Ctrl+C (or SIGTERM) stops `check`, `watch` and `enrich` cleanly
+between listings and exits with status 130; a second Ctrl+C force-quits
+and leaves the check lock to expire (see
+[LISTING_LIFECYCLE.md](LISTING_LIFECYCLE.md)). Do not run concurrent checks against the same database. The first
 successful check establishes a baseline when `notify_existing` is false. Each
 watch can name multiple providers, and delivery status is stored per
 watch/property/provider. Supported providers: Telegram and HTTPS JSON webhook.

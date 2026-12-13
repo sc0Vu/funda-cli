@@ -73,12 +73,14 @@ const (
 // regular expressions (also valid Go RE2, so tests can check them). Name
 // rules are tried in this order on each of a field's name, id, autocomplete,
 // placeholder and label: combined first, so "Voor- en achternaam" gets the
-// full name rather than the last name.
+// full name rather than the last name. A bare "Naam" or "Name" (namePattern)
+// gets the full name, or the first name when its form also has a last-name
+// field (Presendoo labels first_name "Naam" next to "Achternaam").
 const (
 	// captchaPattern marks captcha response fields, never filled.
 	captchaPattern = `captcha|recaptcha|hcaptcha|g-recaptcha|cf-turnstile`
 	// fullNamePattern marks fields for the whole name.
-	fullNamePattern  = `voor-?\s*en\s*achter|volledige\s*naam|full\s*-?name|first\s*(and|&)\s*last|^naam$|^name$`
+	fullNamePattern  = `voor-?\s*en\s*achter|volledige\s*naam|full\s*-?name|first\s*(and|&)\s*last`
 	firstNamePattern = `first|voornaam|given`
 	lastNamePattern  = `last|achternaam|family|surname`
 	// namePattern is the fallback for any other field about a name.
@@ -184,8 +186,15 @@ const fillScript = `(() => {
     if (ps.some(p => rules.full.test(p))) return v.name;
     if (ps.some(p => rules.first.test(p))) return v.first;
     if (ps.some(p => rules.last.test(p))) return v.last;
-    if (ps.some(p => rules.name.test(p))) return v.name;
+    if (ps.some(p => rules.name.test(p))) return hasLastField(el) ? v.first : v.name;
     return '';
+  };
+  // hasLastField reports whether el's form (or the page, for fields outside
+  // a form) has another field for the last name.
+  const hasLastField = el => {
+    const scope = el.form || document;
+    return [...scope.querySelectorAll('input')].some(o => o !== el &&
+      parts(o).some(p => rules.last.test(p) && !rules.full.test(p)));
   };
   const fillProfile = () => {
     if (messageField && !messageField.isConnected) messageField = null;

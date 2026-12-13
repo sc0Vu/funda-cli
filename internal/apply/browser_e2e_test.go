@@ -28,6 +28,7 @@ func TestFillScriptInChrome(t *testing.T) {
 <div id="contact"><label for="msg">Wil je iets kwijt aan de makelaar?</label><textarea id="msg"></textarea>
 <label for="fn">Voor- en achternaam</label><input id="fn" type="text">
 <label for="em">E-mailadres</label><input id="em" type="text"><label for="tel">Telefoonnummer</label><input id="tel" type="text"></div>
+<form id="pd"><label for="pfn">Naam</label><input id="pfn" type="text"><label for="pln">Achternaam</label><input id="pln" type="text"></form>
 <script>setTimeout(() => { for (const id of ['msg', 'em', 'tel']) document.getElementById(id).value = ''; }, 200);
 setTimeout(() => { document.getElementById('slot').innerHTML = '<form>' +
  '<input name="firstName"><input name="lastName"><input type="email" name="emailAddress"><input type="tel" name="phone">' +
@@ -79,7 +80,7 @@ setTimeout(() => { document.getElementById('slot').innerHTML = '<form>' +
 	got := run(`JSON.stringify([...document.querySelectorAll('input,select,textarea')].map(e => (e.name || e.id) + '=' + (e.type === 'radio' || e.type === 'checkbox' ? e.value + ':' + e.checked : e.value)))`)
 	// Only the first visible textarea gets the message; the hidden captcha
 	// textarea and the later one stay empty.
-	want := `["q=","g-recaptcha-response=","firstName=Sam","lastName=de Vries","emailAddress=sam@example.org","phone=0612345678","income=4500","employment=permanent","persons=1:false","persons=2:true","agree=on:false","household=","body=","msg=Hello","fn=Sam de Vries","em=sam@example.org","tel=0612345678"]`
+	want := `["q=","g-recaptcha-response=","firstName=Sam","lastName=de Vries","emailAddress=sam@example.org","phone=0612345678","income=4500","employment=permanent","persons=1:false","persons=2:true","agree=on:false","household=","body=","msg=Hello","fn=Sam de Vries","em=sam@example.org","tel=0612345678","pfn=Sam","pln=de Vries"]`
 	if got != want {
 		t.Fatalf("filled form:\n got %s\nwant %s", got, want)
 	}

@@ -164,16 +164,16 @@ func TestNameRules(t *testing.T) {
 		case last.MatchString(text):
 			return "last"
 		case name.MatchString(text):
-			return "full"
+			return "name"
 		}
 		return ""
 	}
 	for text, want := range map[string]string{
-		"Voor- en achternaam": "full", "Voor en achternaam": "full", "Volledige naam": "full", "Naam": "full",
-		"Full name": "full", "fullName": "full", "First and last name": "full", "Name": "full", "name": "full",
+		"Voor- en achternaam": "full", "Voor en achternaam": "full", "Volledige naam": "full", "Naam": "name",
+		"Full name": "full", "fullName": "full", "First and last name": "full", "Name": "name", "name": "name",
 		"Voornaam": "first", "First name": "first", "firstName": "first", "given-name": "first",
 		"Achternaam": "last", "Last name": "last", "Surname": "last", "family-name": "last",
-		"Your name": "full", "E-mailadres": "", "Telefoonnummer": "",
+		"Your name": "name", "E-mailadres": "", "Telefoonnummer": "",
 	} {
 		if got := classify(text); got != want {
 			t.Errorf("%q: got %q, want %q", text, got, want)

@@ -47,6 +47,23 @@ var registry = map[string]Source{}
 
 func register(s Source) { registry[s.Key()] = s }
 
+// Replace registers s in place of any source with the same key and returns
+// a function that restores the previous state. It lets tests of the
+// commands and the monitor run against a fake source; production code
+// must not call it.
+func Replace(s Source) (restore func()) {
+	key := s.Key()
+	old, had := registry[key]
+	registry[key] = s
+	return func() {
+		if had {
+			registry[key] = old
+		} else {
+			delete(registry, key)
+		}
+	}
+}
+
 func init() {
 	register(Funda{})
 	register(MVGM{})

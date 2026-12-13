@@ -181,16 +181,19 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 			if err != nil {
 				return err
 			}
-			key := w.Source + "|" + city + "|" + w.Category
+			// Nationwide sources (Funda, Kamernet, Vesteda) are synced once
+			// per category with no city, so every watch city is covered;
+			// passing the first watch city made Vesteda drop the others.
+			key, syncCity := w.Source+"|"+city+"|"+w.Category, city
 			if !src.CityScoped() {
-				key = w.Source + "|" + w.Category
+				key, syncCity = w.Source+"|"+w.Category, ""
 			}
 			if discovered[key] {
 				continue
 			}
 			discovered[key] = true
 			syncs++
-			if _, err := syncSource(ctx, s, w.Source, city, w.Category, defaultIndex, "chrome", 30*time.Second); err != nil {
+			if _, err := syncSource(ctx, s, w.Source, syncCity, w.Category, defaultIndex, "chrome", 30*time.Second); err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}

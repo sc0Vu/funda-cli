@@ -1,13 +1,14 @@
 package client
 
 import (
+	"bufio"
+	"compress/flate"
 	"compress/gzip"
+	"compress/zlib"
 	"context"
-
 	"fmt"
 	"io"
 	"net/http"
-
 	"strings"
 	"time"
 
@@ -23,6 +24,10 @@ type HTTPStatusError struct {
 }
 
 func (e *HTTPStatusError) Error() string { return "request failed: " + e.Status }
+
+// maxBodySize caps a decoded response body (64 MiB), so a compressed
+// response cannot expand without bound. A variable so tests can lower it.
+var maxBodySize int64 = 64 << 20
 
 type Client struct {
 	HTTP *http.Client
@@ -69,38 +74,69 @@ func (c *Client) Get(ctx context.Context, uri string, headers http.Header) ([]by
 		return nil, &HTTPStatusError{Code: resp.StatusCode, Status: resp.Status}
 	}
 
-	var resReader io.Reader
-	contentEncoding := resp.Header.Get("Content-Encoding")
-	if !resp.Uncompressed {
-		switch contentEncoding {
-		case "":
-			resReader = resp.Body
-			break
-		case "gzip":
-			gzReader, err := gzip.NewReader(resp.Body)
-			if err != nil {
-				return nil, fmt.Errorf("create gzip reader: %w", err)
-			}
-			defer gzReader.Close()
-			resReader = gzReader
-			break
-		case "zstd":
-			zstdReader, err := zstd.NewReader(resp.Body)
-			if err != nil {
-				return nil, err
-			}
-			defer zstdReader.Close()
-			resReader = zstdReader
-		case "br":
-			resReader = brotli.NewReader(resp.Body)
-		default:
-			return nil, fmt.Errorf("unknown content encoding: %s", contentEncoding)
-		}
-	}
-
-	body, err := io.ReadAll(resReader)
+	resReader, closeReader, err := decodeBody(resp)
 	if err != nil {
 		return nil, err
 	}
+	defer closeReader()
+
+	// Read one byte past the cap to tell a body of exactly maxBodySize from
+	// a larger one.
+	body, err := io.ReadAll(io.LimitReader(resReader, maxBodySize+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > maxBodySize {
+		return nil, fmt.Errorf("response body from %s exceeds %d bytes", uri, maxBodySize)
+	}
 	return body, nil
+}
+
+// decodeBody returns a reader of the decoded response body and a function
+// that releases the decoder. Content-Encoding is matched case-insensitively.
+func decodeBody(resp *http.Response) (io.Reader, func(), error) {
+	noop := func() {}
+	if resp.Uncompressed {
+		return resp.Body, noop, nil
+	}
+	contentEncoding := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding")))
+	switch contentEncoding {
+	case "", "identity":
+		return resp.Body, noop, nil
+	case "gzip", "x-gzip":
+		gzReader, err := gzip.NewReader(resp.Body)
+		if err != nil {
+			return nil, nil, fmt.Errorf("create gzip reader: %w", err)
+		}
+		return gzReader, func() { gzReader.Close() }, nil
+	case "zstd":
+		zstdReader, err := zstd.NewReader(resp.Body)
+		if err != nil {
+			return nil, nil, err
+		}
+		return zstdReader, zstdReader.Close, nil
+	case "br":
+		return brotli.NewReader(resp.Body), noop, nil
+	case "deflate":
+		// HTTP "deflate" is zlib-wrapped (RFC 9110), but some servers send
+		// raw DEFLATE. Peek at the header to tell them apart.
+		br := bufio.NewReader(resp.Body)
+		if hdr, err := br.Peek(2); err == nil && isZlibHeader(hdr) {
+			zr, err := zlib.NewReader(br)
+			if err != nil {
+				return nil, nil, fmt.Errorf("create zlib reader: %w", err)
+			}
+			return zr, func() { zr.Close() }, nil
+		}
+		fr := flate.NewReader(br)
+		return fr, func() { fr.Close() }, nil
+	default:
+		return nil, nil, fmt.Errorf("unknown content encoding: %s", contentEncoding)
+	}
+}
+
+// isZlibHeader reports whether b starts with a zlib header: compression
+// method 8 (deflate) and a header checksum divisible by 31.
+func isZlibHeader(b []byte) bool {
+	return len(b) >= 2 && b[0]&0x0f == 8 && (uint16(b[0])<<8|uint16(b[1]))%31 == 0
 }

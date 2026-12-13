@@ -12,6 +12,16 @@
 // Per-unit availability lives in RentCafe (securerc.co.uk), which sits
 // behind a Cloudflare challenge and is not used. Floor plans without a
 // numeric ID (some buildings use another page template) are skipped.
+//
+// A floor plan whose page gives no unitsAvailable count gets an empty
+// status, which the lifecycle treats as unknown: such plans are stored and
+// searchable but never raise an availability alert.
+//
+// Sync skips a building page that fails to load (with a warning) and keeps
+// the others; it fails only when every building page failed. Fetch reports
+// HTTP 404 only when the building page has floor plans but not this one; a
+// page without any floor plans is an error, so a layout change or an
+// interstitial does not mark every plan removed.
 package canvas
 
 import (
@@ -29,6 +39,7 @@ import (
 	"time"
 
 	"github.com/sc0vu/funda-cli/internal/client"
+	"github.com/sc0vu/funda-cli/internal/logging"
 	"github.com/sc0vu/funda-cli/internal/model"
 )
 
@@ -84,15 +95,39 @@ func Sync(ctx context.Context, profile string, timeout time.Duration, city, cate
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
+	refs, err := collectRefs(ctx, buildings, func(ctx context.Context, u string) ([]byte, error) {
+		return getPage(ctx, c, u)
+	}, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	if len(refs) == 0 && city == "" {
+		return nil, errors.New("canvas: no floor plans found on any building page")
+	}
+	return refs, nil
+}
+
+// collectRefs loads each building page with get and returns one ref per
+// floor plan. A building page that fails is skipped with a warning; the
+// last error is returned only when every building page failed.
+func collectRefs(ctx context.Context, buildings []Building, get func(context.Context, string) ([]byte, error), now time.Time) ([]model.ListingRef, error) {
+	log := logging.For(ctx, logging.ComponentSync)
 	var refs []model.ListingRef
+	var lastErr error
+	failed := 0
 	for _, b := range buildings {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		page, err := getPage(ctx, c, b.URL)
+		page, err := get(ctx, b.URL)
 		if err != nil {
-			return nil, fmt.Errorf("canvas building %s: %w", b.URL, err)
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
+			failed++
+			lastErr = fmt.Errorf("canvas building %s: %w", b.URL, err)
+			log.Warn("canvas: skipping building page", "url", b.URL, "err", err)
+			continue
 		}
 		for _, p := range ParseBuilding(page).Plans {
 			refs = append(refs, model.ListingRef{
@@ -107,15 +142,16 @@ func Sync(ctx context.Context, profile string, timeout time.Duration, city, cate
 			})
 		}
 	}
-	if len(refs) == 0 && city == "" {
-		return nil, errors.New("canvas: no floor plans found on any building page")
+	if len(buildings) > 0 && failed == len(buildings) {
+		return nil, lastErr
 	}
 	return dedupe(refs), nil
 }
 
 // Fetch loads the listing's building page and returns its floor plan. A
 // floor plan that is no longer on the page is reported as HTTP 404, so the
-// lifecycle treats it like a removed listing.
+// lifecycle treats it like a removed listing. A page with no floor plans at
+// all is a plain error (status unknown), not a 404.
 func Fetch(ctx context.Context, profile string, timeout time.Duration, ref model.ListingRef) (model.Listing, *model.RentalDetails, error) {
 	page := ref.URL
 	if i := strings.IndexByte(page, '#'); i >= 0 {
@@ -132,12 +168,28 @@ func Fetch(ctx context.Context, profile string, timeout time.Duration, ref model
 	if err != nil {
 		return model.Listing{}, nil, err
 	}
-	l, ok := ListingFromBuilding(ParseBuilding(body), ref)
-	if !ok {
-		return model.Listing{}, nil, &client.HTTPStatusError{Code: http.StatusNotFound, Status: "404 Not Found (floor plan not on building page)"}
+	l, err := listingFromPage(body, page, ref)
+	if err != nil {
+		return model.Listing{}, nil, err
 	}
 	l.FetchedAt = time.Now().UTC().Format(time.RFC3339)
 	return l, nil, nil
+}
+
+// listingFromPage returns ref's floor plan from building page body (served
+// at page). It reports HTTP 404 only when the page has floor plans but not
+// this one: zero plans means a layout change, an interstitial or a partial
+// page, which must not mark every plan removed.
+func listingFromPage(body []byte, page string, ref model.ListingRef) (model.Listing, error) {
+	b := ParseBuilding(body)
+	if len(b.Plans) == 0 {
+		return model.Listing{}, fmt.Errorf("canvas: no floor plans on %s (page layout changed?)", page)
+	}
+	l, ok := ListingFromBuilding(b, ref)
+	if !ok {
+		return model.Listing{}, &client.HTTPStatusError{Code: http.StatusNotFound, Status: "404 Not Found (floor plan not on building page)"}
+	}
+	return l, nil
 }
 
 func headers(accept string) http.Header {
@@ -192,13 +244,17 @@ type urlset struct {
 
 // ParseSitemap returns the English Dutch building pages
 // (/en/locations/netherlands/<city>/<building>), optionally limited to one
-// city. It returns an error when the sitemap has none at all.
+// city. Building.City is city as given (lower case, trimmed), because the
+// store matches watch cities exactly; without a city it is the URL slug
+// with "-" as a space ("den-haag" gives "den haag", as Funda stores it). It
+// returns an error when the sitemap has none at all.
 func ParseSitemap(body []byte, city string) ([]Building, error) {
 	var set urlset
 	if err := xml.Unmarshal(body, &set); err != nil {
 		return nil, fmt.Errorf("canvas sitemap: %w", err)
 	}
 	want := normalizeCity(city)
+	given := strings.ToLower(strings.TrimSpace(city))
 	seen := map[string]bool{}
 	var out []Building
 	total := 0
@@ -213,7 +269,11 @@ func ParseSitemap(body []byte, city string) ([]Building, error) {
 			continue
 		}
 		seen[loc] = true
-		out = append(out, Building{URL: loc, City: segs[3], LastMod: strings.TrimSpace(u.LastMod)})
+		name := given
+		if name == "" {
+			name = strings.ReplaceAll(segs[3], "-", " ")
+		}
+		out = append(out, Building{URL: loc, City: name, LastMod: strings.TrimSpace(u.LastMod)})
 	}
 	if total == 0 {
 		return nil, errors.New("canvas: no Dutch building pages found in sitemap")
@@ -275,7 +335,8 @@ type Plan struct {
 var (
 	chunkRE    = regexp.MustCompile(`(?s)self\.__next_f\.push\(\[1,"(.*?)"\]\)`)
 	planIDRE   = regexp.MustCompile(`/Floor-Plan/([0-9]{5,})/`)
-	numberRE   = regexp.MustCompile(`[0-9]+(?:[.,][0-9]+)?`)
+	numberRE   = regexp.MustCompile(`[0-9][0-9.,]*`)
+	groupedRE  = regexp.MustCompile(`^[0-9]{1,3}([.,][0-9]{3})+$`)
 	categoryRE = regexp.MustCompile(`"selectFloorPlanCategory":\{"jsonValue":\{[^{}]*"name":"([^"]*)"`)
 	bedsRE     = regexp.MustCompile(`(?i)\b([1-9])[ -]?(?:bed|bedroom|slaapkamer)`)
 )
@@ -334,15 +395,10 @@ func ParseBuilding(body []byte) BuildingPage {
 		out.Name = fieldValue(f[i:min(len(f), i+2000)], "marketingName")
 	}
 
-	// Each floor plan's fields start at "overwriteName" and run to the next.
-	idx := indexAll(f, `"overwriteName":{"value":`)
+	// Each floor plan is the JSON object around its "overwriteName" key;
+	// its fields are read only within that object, whatever the key order.
 	seen := map[string]bool{}
-	for n, start := range idx {
-		end := len(f)
-		if n+1 < len(idx) {
-			end = idx[n+1]
-		}
-		seg := f[start:end]
+	for _, seg := range planObjects(f) {
 		m := planIDRE.FindStringSubmatch(seg)
 		if m == nil || seen[m[1]] {
 			continue
@@ -368,6 +424,104 @@ func ParseBuilding(body []byte) BuildingPage {
 	return out
 }
 
+const overwriteNameKey = `"overwriteName":{"value":`
+
+// planObjects returns the text of each floor-plan object in the flight
+// data: for every "overwriteName" key, the innermost enclosing JSON object
+// that holds a /Floor-Plan/<id>/ URL. The search widens to outer objects
+// (the name may sit in a nested "fields" object) but never to one that
+// holds another plan's name, so a plan without a numeric ID gives an
+// object without one and is skipped. The scan stays within the key's
+// flight row (rows are newline-separated and raw text rows are not JSON).
+func planObjects(f string) []string {
+	var out []string
+	for _, key := range indexAll(f, overwriteNameKey) {
+		rowStart := strings.LastIndexByte(f[:key], '\n') + 1
+		rowEnd := len(f)
+		if i := strings.IndexByte(f[key:], '\n'); i >= 0 {
+			rowEnd = key + i
+		}
+		opens := enclosingOpens(f[rowStart:key])
+		if len(opens) == 0 {
+			// Bare fields with no object around them: the row is the plan
+			// if it names only one.
+			if row := f[rowStart:rowEnd]; strings.Count(row, overwriteNameKey) == 1 && planIDRE.MatchString(row) {
+				out = append(out, row)
+			}
+			continue
+		}
+		for _, o := range opens {
+			start := rowStart + o
+			obj := f[start : start+objectEnd(f[start:rowEnd])]
+			if start+len(obj) <= key {
+				continue // a brace inside a string fooled the backward count
+			}
+			if strings.Count(obj, overwriteNameKey) > 1 {
+				break
+			}
+			if planIDRE.MatchString(obj) {
+				out = append(out, obj)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// enclosingOpens returns the positions of the '{' that enclose the end of
+// s, innermost first, by counting braces backwards (at most four levels).
+func enclosingOpens(s string) []int {
+	var out []int
+	depth := 0
+	for i := len(s) - 1; i >= 0 && len(out) < 4; i-- {
+		switch s[i] {
+		case '}':
+			depth++
+		case '{':
+			if depth == 0 {
+				out = append(out, i)
+			} else {
+				depth--
+			}
+		}
+	}
+	return out
+}
+
+// objectEnd returns the length of the JSON object at the start of s
+// (s[0] == '{'), up to and including its matching '}', ignoring braces
+// inside strings. An unclosed object runs to the end of s.
+func objectEnd(s string) int {
+	depth := 0
+	inStr, esc := false, false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if inStr {
+			switch {
+			case esc:
+				esc = false
+			case ch == '\\':
+				esc = true
+			case ch == '"':
+				inStr = false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			inStr = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return len(s)
+}
+
 func indexAll(s, sub string) []int {
 	var out []int
 	for off := 0; ; {
@@ -390,13 +544,31 @@ func planPrice(raw string) float64 {
 }
 
 // firstNumber returns the first number in s, so a range such as "19-23" or
-// "41 – 49" gives its lower bound. A comma is a decimal separator.
+// "41 – 49" gives its lower bound. The decimal separator is whichever of
+// "." or "," comes last and is followed by one or two digits; otherwise
+// separators group thousands: "19.6" is 19.6, "1.306" and "1,306" are
+// 1306, "1,306.50" is 1306.5. Badly grouped numbers give 0.
 func firstNumber(s string) float64 {
 	m := numberRE.FindString(s)
 	if m == "" {
 		return 0
 	}
-	v, err := strconv.ParseFloat(strings.ReplaceAll(m, ",", "."), 64)
+	m = strings.TrimRight(m, ".,")
+	intPart, frac := m, ""
+	if i := strings.LastIndexAny(m, ".,"); i >= 0 && len(m)-i-1 <= 2 {
+		intPart, frac = m[:i], m[i+1:]
+	}
+	if strings.ContainsAny(intPart, ".,") {
+		if !groupedRE.MatchString(intPart) {
+			return 0
+		}
+		intPart = strings.NewReplacer(".", "", ",", "").Replace(intPart)
+	}
+	m = intPart
+	if frac != "" {
+		m += "." + frac
+	}
+	v, err := strconv.ParseFloat(m, 64)
 	if err != nil {
 		return 0
 	}

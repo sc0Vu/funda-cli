@@ -1,6 +1,8 @@
 package housinganywhere
 
 import (
+	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -8,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sc0vu/funda-cli/internal/client"
 	"github.com/sc0vu/funda-cli/internal/model"
 )
 
@@ -92,7 +95,7 @@ func TestParseSearchCityWithSpace(t *testing.T) {
 	if len(refs) != 1 {
 		t.Fatalf("got %d refs, want 1", len(refs))
 	}
-	if refs[0].URL != "https://housinganywhere.com/room/ut1746322/nl/De%20Bilt/waterweg" || refs[0].City != "de bilt" {
+	if refs[0].URL != "https://housinganywhere.com/room/ut1746322/nl/De%20Bilt/waterweg" || refs[0].City != "de-bilt" {
 		t.Fatalf("ref = %+v", refs[0])
 	}
 }
@@ -258,5 +261,46 @@ func TestCanonicalURL(t *testing.T) {
 	got := CanonicalURL("https://housinganywhere.com/room/ut1755788/nl/Utrecht/oudegracht?utm_source=x#photos")
 	if got != "https://housinganywhere.com/room/ut1755788/nl/Utrecht/oudegracht" {
 		t.Fatalf("CanonicalURL = %q", got)
+	}
+}
+
+// The store matches LOWER(city) exactly against the watch city, so refs
+// must carry the requested city, not the site's spelling ("The Hague").
+func TestParseSearchStoresRequestedCity(t *testing.T) {
+	page := []byte(`<html><script>window.__staticRouterHydrationData = JSON.parse("{\"loaderData\": {\"0-1\": {\"listings\": [` +
+		`{\"listingPath\": \"/room/ut1/nl/The-Hague/x\", \"city\": \"The Hague\", \"countryCode\": \"NL\"}]}}}");</script></html>`)
+	for city, want := range map[string]string{"den haag": "den haag", " Den-Haag ": "den-haag", "the hague": "the hague", "": "the hague"} {
+		refs, err := ParseSearch(page, city, testNow)
+		if err != nil {
+			t.Fatalf("%q: %v", city, err)
+		}
+		if len(refs) != 1 || refs[0].City != want {
+			t.Errorf("%q: refs %+v, want city %q", city, refs, want)
+		}
+	}
+}
+
+func TestParseDetailNotFoundIs404(t *testing.T) {
+	ref := model.ListingRef{ID: "ut1637622", URL: "https://housinganywhere.com/room/ut1637622/nl/Utrecht/vlijtstraat", City: "utrecht"}
+	deleted := []byte(strings.Replace(string(readFixture(t, "detail-minimal.html")), `isDeleted": false`, `isDeleted": true`, 1))
+	for name, body := range map[string][]byte{"not found": readFixture(t, "detail-notfound.html"), "deleted": deleted} {
+		_, _, err := ParseDetail(body, ref, testNow)
+		var he *client.HTTPStatusError
+		if !errors.As(err, &he) || he.Code != http.StatusNotFound {
+			t.Errorf("%s: err = %v, want HTTP 404", name, err)
+		}
+	}
+	hidden := []byte(strings.Replace(string(readFixture(t, "detail-minimal.html")), `isHidden": false`, `isHidden": true`, 1))
+	l, _, err := ParseDetail(hidden, ref, testNow)
+	if err != nil || l.Status != "unavailable" {
+		t.Errorf("hidden: status %q, err %v; want unavailable", l.Status, err)
+	}
+}
+
+func TestParseDetailKeepsRefCity(t *testing.T) {
+	ref := model.ListingRef{ID: "ut1637622", URL: "https://housinganywhere.com/room/ut1637622/nl/Utrecht/vlijtstraat", City: "den haag"}
+	l, _, err := ParseDetail(readFixture(t, "detail-minimal.html"), ref, testNow)
+	if err != nil || l.City != "den haag" {
+		t.Errorf("city %q, err %v; want den haag", l.City, err)
 	}
 }

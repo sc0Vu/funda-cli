@@ -80,7 +80,10 @@ func Sync(ctx context.Context, profile string, timeout time.Duration, city, cate
 }
 
 // Fetch loads the unit-type page and the (cached) book-now page for the
-// status.
+// status. A book-now page that fails to load fails the fetch, so the
+// lifecycle keeps the stored status. A unit type that is no longer on the
+// book-now page is reported as HTTP 404, even when its own page still
+// loads, so it goes through suspected_removed and removed.
 func Fetch(ctx context.Context, profile string, timeout time.Duration, ref model.ListingRef) (model.Listing, *model.RentalDetails, error) {
 	if ref.URL == "" {
 		return model.Listing{}, nil, errors.New("ourdomain: listing has no URL")
@@ -93,15 +96,9 @@ func Fetch(ctx context.Context, profile string, timeout time.Duration, ref model
 	if err != nil {
 		return model.Listing{}, nil, err
 	}
-	var card *Card
-	if book, err := getPage(ctx, c, BookNowURL); err == nil {
-		for _, cd := range ParseCards(book) {
-			if cd.ID == ref.ID {
-				cd := cd
-				card = &cd
-				break
-			}
-		}
+	card, err := cardFor(ctx, c, ref.ID)
+	if err != nil {
+		return model.Listing{}, nil, err
 	}
 	// Bullewijk unit pages have no footer address; the building's home page
 	// does.
@@ -114,6 +111,31 @@ func Fetch(ctx context.Context, profile string, timeout time.Duration, ref model
 	l, d := ParseDetail(body, ref, card, building)
 	l.FetchedAt = time.Now().UTC().Format(time.RFC3339)
 	return l, d, nil
+}
+
+// cardFor returns the book-now card of unit type id.
+func cardFor(ctx context.Context, c *client.Client, id string) (*Card, error) {
+	book, err := getPage(ctx, c, BookNowURL)
+	if err != nil {
+		return nil, fmt.Errorf("ourdomain book-now: %w", err)
+	}
+	return findCard(book, id)
+}
+
+// findCard returns the card of unit type id, or HTTP 404 when the book-now
+// page no longer lists it. A page without any cards (a redesign or an
+// interstitial) is an error, not a 404.
+func findCard(book []byte, id string) (*Card, error) {
+	cards := ParseCards(book)
+	if len(cards) == 0 {
+		return nil, errors.New("ourdomain: no unit types found on book-now page")
+	}
+	for _, cd := range cards {
+		if cd.ID == id {
+			return &cd, nil
+		}
+	}
+	return nil, &client.HTTPStatusError{Code: http.StatusNotFound, Status: "404 Not Found (unit type not on book-now)"}
 }
 
 func headers() http.Header {
@@ -243,10 +265,37 @@ func ParseCards(body []byte) []Card {
 		c.City = cityOf(c.Building)
 		c.Price = parseEuro(after(ts, "Base rent from"))
 		c.ServiceCost = parseEuro(after(ts, "Service costs", "Service charges"))
-		c.Label = ts[len(ts)-1]
+		c.Label = cardLabel(p, ts)
 		out = append(out, c)
 	}
 	return out
+}
+
+// cardLabel returns the text of the card's availability button: the anchor
+// whose class has "black" and "w-button". Failing that, the text after
+// "LEARN MORE". Not the card's last text: the last card on the page runs on
+// to the footer.
+func cardLabel(card string, ts []string) string {
+	for _, m := range anchorRE.FindAllStringSubmatch(card, -1) {
+		cls := classRE.FindStringSubmatch(m[0])
+		if cls == nil {
+			continue
+		}
+		classes := strings.Fields(cls[1])
+		if contains(classes, "black") && contains(classes, "w-button") {
+			return strings.Join(texts(m[1]), " ")
+		}
+	}
+	return after(ts, "LEARN MORE")
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }
 
 // cityOf maps a building name such as "Amsterdam South East" or "Amsterdam
@@ -368,6 +417,7 @@ type FooterAddress struct {
 var (
 	anchorRE   = regexp.MustCompile(`(?s)<a\s[^>]*>(.*?)</a>`)
 	hrefRE     = regexp.MustCompile(`href="([^"]*)"`)
+	classRE    = regexp.MustCompile(`^<a\s[^>]*class="([^"]*)"`)
 	postcodeRE = regexp.MustCompile(`\b([1-9][0-9]{3}) ?([A-Z]{2})\b`)
 	streetRE   = regexp.MustCompile(`^\D+?\s[0-9]+[A-Za-z]?(?:-[0-9]+[A-Za-z]?)?`)
 	pinRE      = regexp.MustCompile(`!3d(-?[0-9.]+)!4d(-?[0-9.]+)`)
@@ -451,13 +501,29 @@ func bedrooms(s string) int {
 // "€ 1090 - 1228" or "1058.95". Amounts under €100 are treated as
 // unreadable (the site has typos such as "€ 1,11.39").
 func parseEuro(s string) float64 {
+	v := parseNumber(s)
+	if v < 100 {
+		return 0
+	}
+	return v
+}
+
+// firstNumber returns the first number in s, e.g. 37 for "37 - 42 m²",
+// 19.6 for "19,6 m²" and 1250 for "1.250 m²".
+func firstNumber(s string) float64 {
+	return parseNumber(s)
+}
+
+// parseNumber reads the first number in s. The decimal separator is
+// whichever of "." or "," comes last and is followed by one or two digits;
+// otherwise separators group thousands ("1.250", "3,500"). Badly grouped
+// numbers such as "1,11.39" give 0.
+func parseNumber(s string) float64 {
 	m := numberRE.FindString(s)
 	if m == "" {
 		return 0
 	}
 	m = strings.TrimRight(m, ".,")
-	// The decimal separator is whichever of "." or "," comes last and is
-	// followed by one or two digits; the other one groups thousands.
 	intPart, frac := m, ""
 	if i := strings.LastIndexAny(m, ".,"); i >= 0 && len(m)-i-1 <= 2 {
 		intPart, frac = m[:i], m[i+1:]
@@ -473,18 +539,6 @@ func parseEuro(s string) float64 {
 		m += "." + frac
 	}
 	v, err := strconv.ParseFloat(m, 64)
-	if err != nil || v < 100 {
-		return 0
-	}
-	return v
-}
-
-func firstNumber(s string) float64 {
-	m := numberRE.FindString(s)
-	if m == "" {
-		return 0
-	}
-	v, err := strconv.ParseFloat(strings.ReplaceAll(strings.TrimRight(m, ".,"), ",", "."), 64)
 	if err != nil {
 		return 0
 	}

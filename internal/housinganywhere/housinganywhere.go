@@ -187,7 +187,9 @@ type searchListing struct {
 
 // ParseSearch extracts Netherlands listing refs from a city search page.
 // When city is not empty only listings in that city are kept (the site
-// also shows listings from nearby towns). It returns an error when the
+// also shows listings from nearby towns), and refs carry city as given
+// (lower case, trimmed) rather than the site's spelling, so a watch for
+// "den haag" stores "den haag", not "the hague". It returns an error when the
 // page has no listing links at all, so a site change fails loudly.
 func ParseSearch(body []byte, city string, now time.Time) ([]model.ListingRef, error) {
 	listings, err := searchListings(body)
@@ -226,12 +228,18 @@ func ParseSearch(body []byte, city string, now time.Time) ([]model.ListingRef, e
 			continue
 		}
 		seen[id] = true
+		// The store matches watch cities exactly, so keep the city the
+		// caller asked for; the site's own name only without one.
+		refCity := strings.ToLower(strings.TrimSpace(city))
+		if refCity == "" {
+			refCity = strings.ToLower(strings.TrimSpace(listingCity))
+		}
 		u := url.URL{Scheme: "https", Host: "housinganywhere.com", Path: p}
 		refs = append(refs, model.ListingRef{
 			Source:          Key,
 			ID:              id,
 			URL:             u.String(),
-			City:            strings.ToLower(strings.TrimSpace(listingCity)),
+			City:            refCity,
 			TransactionType: "rent",
 			FirstSeenAt:     now,
 			LastSeenAt:      now,
@@ -336,15 +344,17 @@ type detailState struct {
 }
 
 // ParseDetail parses a listing page. Details is nil when the page has no
-// deposit, availability, fee or condition data.
+// deposit, availability, fee or condition data. A missing or deleted
+// listing is reported as *client.HTTPStatusError 404, so the lifecycle
+// moves it through suspected_removed and removed.
 func ParseDetail(body []byte, ref model.ListingRef, now time.Time) (model.Listing, *model.RentalDetails, error) {
 	st, err := preloadedState(body)
 	if err != nil {
 		return model.Listing{}, nil, err
 	}
 	e := st.Listing.Entity
-	if st.Listing.LoadState.IsNotFound || e.ID == nil {
-		return model.Listing{}, nil, errors.New("housinganywhere: listing page has no listing data (not found)")
+	if st.Listing.LoadState.IsNotFound || e.ID == nil || e.IsDeleted {
+		return model.Listing{}, nil, &client.HTTPStatusError{Code: http.StatusNotFound, Status: "404 Not Found"}
 	}
 	if e.CountryCode != "" && !strings.EqualFold(e.CountryCode, "nl") {
 		return model.Listing{}, nil, fmt.Errorf("housinganywhere: listing is outside the Netherlands (%s)", e.CountryCode)
@@ -361,9 +371,11 @@ func ParseDetail(body []byte, ref model.ListingRef, now time.Time) (model.Listin
 	if u == "" && e.UnitTypePath != "" {
 		u = baseURL + e.UnitTypePath
 	}
-	city := strings.ToLower(strings.TrimSpace(e.City))
+	// Keep the ref's city (the watch city it was synced under) so the
+	// listing stays matched; the page's own city only without one.
+	city := strings.ToLower(strings.TrimSpace(ref.City))
 	if city == "" {
-		city = ref.City
+		city = strings.ToLower(strings.TrimSpace(e.City))
 	}
 
 	l := model.Listing{
@@ -480,12 +492,12 @@ func monthlyRent(e entity, body []byte) float64 {
 	return 0
 }
 
+// status maps the listing state to a lifecycle value. Deleted listings
+// never get here (ParseDetail returns a 404); hidden ones are unavailable.
 func status(e entity) string {
 	switch {
-	case e.IsDeleted:
-		return "removed"
 	case e.IsHidden:
-		return "hidden"
+		return "unavailable"
 	case strings.EqualFold(e.StateLabel, "published"):
 		return "available"
 	}

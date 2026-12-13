@@ -34,7 +34,7 @@ funda search  --source all --city utrecht --fetched
 | Address | street only | street only | street and number |
 | Coordinates | postcode centre point | yes | yes |
 | Energy label | when shown | when present | yes |
-| Status | available / unavailable | available / removed / hidden | available, under_offer, rented, rented_subject_to_conditions |
+| Status | available / unavailable | available / unavailable (hidden); deleted listings are a 404 | available, under_offer, rented, rented_subject_to_conditions |
 | Income requirement | no | no | yes (one-earner gross monthly income) |
 | Rental details | deposit, available from, utilities in conditions | deposit, monthly service costs, available from, stay rules | service costs, available from, required income |
 
@@ -57,6 +57,10 @@ funda search  --source all --city utrecht --fetched
 - **HousingAnywhere** returns at most the first 23 results per city: further
   result pages need a query string that its `robots.txt` disallows. Nearby
   towns on the search page are dropped unless they are a watch city.
+  Listings are stored under the city you synced or watched, as you typed
+  it (lower case), not the site's name: a `den haag` watch stores
+  `den haag`, not `the hague`. A deleted or missing listing page is
+  reported as a 404, so it goes through `suspected_removed` and `removed`.
 - **Kamernet** hides house numbers; coordinates are the postcode centre.
 - **Vesteda** sitemap `lastmod` values are not updated per unit, so changes
   are picked up by the regular `refresh_after` refresh, not by lastmod.
@@ -69,10 +73,18 @@ funda search  --source all --city utrecht --fetched
   without a numeric ID are skipped, so Rotterdam Blaak and Brainpark
   (another page template) yield nothing for now. A floor plan that leaves
   its building page is reported as a 404, so it goes through the normal
-  `suspected_removed` and `removed` states.
+  `suspected_removed` and `removed` states. A building page with no
+  readable floor plans at all (a challenge page or a layout change) fails
+  the fetch instead, so the stored status is kept. Sync skips a building
+  page that fails to load, with a warning, and keeps the other buildings'
+  floor plans; it fails only when every building page failed. Floor plans
+  whose page gives no unit count have no status, so they never alert.
 - **OurDomain** prices are typed by hand on the site; unreadable ones such
   as `€ 1,11.39` stay unknown. "Check Availability" gives no status, so
-  those unit types never alert; only "Available Now" does.
+  those unit types never alert; only "Available Now" does. The status
+  comes from the book-now page: when it fails to load, the fetch fails and
+  the stored status is kept. A unit type no longer on the book-now page is
+  reported as a 404 even if its own page still loads.
 - Requests are sequential and follow each site's `robots.txt`; no login,
   no search APIs, no challenge handling. Kamernet, HousingAnywhere,
   Vesteda and OurDomain restrict automated access in their terms of use

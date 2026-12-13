@@ -1,12 +1,16 @@
 package ourdomain
 
 import (
+	"context"
+	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/sc0vu/funda-cli/internal/client"
 	"github.com/sc0vu/funda-cli/internal/model"
 )
 
@@ -123,6 +127,82 @@ func TestStatusOf(t *testing.T) {
 	for in, want := range map[string]string{"Available Now": "available", "Coming soon": "coming_soon", "Check Availability": "", "Sold out": "rented"} {
 		if got := statusOf(in); got != want {
 			t.Errorf("statusOf(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The last card runs on to the end of the page, so its label must come
+// from its own button, not from trailing footer text.
+func TestParseCardsLastCardLabel(t *testing.T) {
+	page := `<div role="listitem" class="w-dyn-item"><div class="book__apartments">` +
+		`<a href="/amsterdam-south-east-apartments/studio" class="apartments-transparent-link w-inline-block"></a>` +
+		`<h2 class="general__s-title">Studio</h2><h3 class="general__l-messina">Amsterdam South East</h3>` +
+		`<a href="/amsterdam-south-east-apartments/studio" class="general__button white booknow w-button">LEARN MORE</a>` +
+		`<a href="https://example.invalid/floorplans" target="_blank" class="general__button black auto-margin-top booknow w-button">Available Now</a></div></div>` +
+		`</div><footer><p>Contact us</p><p>&copy; 2026 OurDomain</p></footer></body></html>`
+	cards := ParseCards([]byte(page))
+	if len(cards) != 1 || cards[0].Label != "Available Now" {
+		t.Fatalf("cards: %+v", cards)
+	}
+	// Without the button class, the text after LEARN MORE is used.
+	plain := []string{"Studio", "LEARN MORE", "Coming soon", "© 2026 OurDomain"}
+	if got := cardLabel("", plain); got != "Coming soon" {
+		t.Errorf("fallback label: %q", got)
+	}
+}
+
+func TestFindCard(t *testing.T) {
+	book := readFixture(t, "book-now.html")
+	c, err := findCard(book, "penthouse-collection")
+	if err != nil || c.Label != "Coming soon" {
+		t.Fatalf("card: %+v %v", c, err)
+	}
+	_, err = findCard(book, "gone-unit-type")
+	var he *client.HTTPStatusError
+	if !errors.As(err, &he) || he.Code != http.StatusNotFound {
+		t.Errorf("missing unit type: err = %v, want HTTP 404", err)
+	}
+	if _, err := findCard([]byte("<html>interstitial</html>"), "penthouse-collection"); err == nil || errors.As(err, &he) {
+		t.Errorf("page without cards: err = %v, want a non-404 error", err)
+	}
+}
+
+type failingTransport struct{}
+
+func (failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("connection refused")
+}
+
+// A book-now page that fails to load must fail the fetch instead of
+// returning a listing with an empty status.
+func TestCardForBookNowFailure(t *testing.T) {
+	cache.Lock()
+	delete(cache.pages, BookNowURL)
+	cache.Unlock()
+	c := &client.Client{HTTP: &http.Client{Transport: failingTransport{}}}
+	if _, err := cardFor(context.Background(), c, "penthouse-collection"); err == nil {
+		t.Fatal("expected an error when book-now fails to load")
+	}
+
+	cache.Lock()
+	cache.pages[BookNowURL] = cachedPage{body: readFixture(t, "book-now.html"), at: time.Now()}
+	cache.Unlock()
+	t.Cleanup(func() {
+		cache.Lock()
+		delete(cache.pages, BookNowURL)
+		cache.Unlock()
+	})
+	if cd, err := cardFor(context.Background(), c, "penthouse-collection"); err != nil || cd.ID != "penthouse-collection" {
+		t.Errorf("cached book-now: %+v %v", cd, err)
+	}
+}
+
+func TestFirstNumber(t *testing.T) {
+	for in, want := range map[string]float64{
+		"37 m²": 37, "19.6 - 27.8 m²": 19.6, "19,6 m²": 19.6, "41 – 49": 41, "1.250 m²": 1250, "1,306.50": 1306.5, "": 0,
+	} {
+		if got := firstNumber(in); got != want {
+			t.Errorf("firstNumber(%q) = %v, want %v", in, got, want)
 		}
 	}
 }

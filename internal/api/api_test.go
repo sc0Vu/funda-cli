@@ -131,6 +131,33 @@ func TestListListingsFilters(t *testing.T) {
 	}
 }
 
+func TestListListingsRemoved(t *testing.T) {
+	ts, s := newTestServer(t)
+	ctx := context.Background()
+	// Two 404s confirm funda/2 as removed.
+	for i := 0; i < 2; i++ {
+		if err := s.RecordFetchFailure(ctx, "funda", "2", 404, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		query, want string
+	}{
+		{"?city=utrecht", "mvgm/3,funda/1,funda/5"},
+		{"?city=utrecht&removed=include", "mvgm/3,funda/1,funda/2,funda/5"},
+		{"?city=utrecht&removed=only", "funda/2"},
+	}
+	for _, c := range cases {
+		var page ListingPage
+		get(t, ts, "/api/v1/listings"+c.query, http.StatusOK, &page)
+		if got := ids(page); got != c.want {
+			t.Errorf("%q: got %s, want %s", c.query, got, c.want)
+		}
+	}
+	// The detail page still finds a removed listing.
+	get(t, ts, "/api/v1/listings/funda/2", http.StatusOK, nil)
+}
+
 func TestListListingsPaging(t *testing.T) {
 	ts, _ := newTestServer(t)
 	var seen []string
@@ -157,7 +184,7 @@ func TestListListingsBadInput(t *testing.T) {
 	for _, q := range []string{
 		"source=nope", "category=castle", "postcode=abc", "min_price=cheap", "max_price=-1",
 		"min_bedrooms=1.5", "limit=0x", "limit=501", "offset=-1", "details=maybe",
-		"details=unfetched&postcode=3511",
+		"details=unfetched&postcode=3511", "removed=yes",
 	} {
 		var body map[string]string
 		get(t, ts, "/api/v1/listings?"+q, http.StatusBadRequest, &body)

@@ -52,7 +52,8 @@ funda view --json <listing-id>          # one listing, plus MVGM rental conditio
 
 Flags: `--source all|funda|mvgm|kamernet|housinganywhere|vesteda`, `--city`, `--postcode`, `--category
 rent|buy|newbuild|all`, `--max-price`, `--min-area`, `--fetched`,
-`--unfetched`, `--limit` (default 50), `--income`/`--savings` (MVGM income
+`--unfetched`, `--removed` (only listings confirmed removed by the source;
+they are hidden otherwise), `--limit` (default 50), `--income`/`--savings` (MVGM income
 eligibility estimate), `--url`, `--json`.
 
 `--postcode` takes comma-separated areas. Each is a prefix (`35`, `3511`,
@@ -71,7 +72,7 @@ contact-form page, omitted when unknown); with `--income`:
 JSON API (no authentication; keep it on localhost). `GET
 /api/v1/listings` takes the search filters as query parameters (`source`,
 `category`, `city`, `postcode`, `min_price`, `max_price`, `min_area`,
-`min_bedrooms`, `details=fetched|unfetched`, `limit`, `offset`) and returns
+`min_bedrooms`, `details=fetched|unfetched`, `removed=include|only`, `limit`, `offset`) and returns
 `{"items": [...], "next_offset": N|null}` with the JSON fields above.
 `GET /api/v1/listings/{source}/{id}` adds `rental_details`, `lifecycle`,
 `price_drops` and `applied_at`. With `--config monitor.yaml` it also serves

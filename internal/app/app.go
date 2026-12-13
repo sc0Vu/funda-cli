@@ -187,6 +187,14 @@ func runEnrich(ctx context.Context, s *store.Store, args []string) error {
 	return nil
 }
 
+// removedMode maps --removed to a SearchQuery.Removed value.
+func removedMode(only bool) string {
+	if only {
+		return store.RemovedOnly
+	}
+	return ""
+}
+
 func runSearch(ctx context.Context, s *store.Store, args []string) error {
 	fs := flag.NewFlagSet("search", flag.ContinueOnError)
 	source := fs.String("source", "all", sourceHelp(true))
@@ -203,6 +211,7 @@ func runSearch(ctx context.Context, s *store.Store, args []string) error {
 	detailsOnly := fs.Bool("details-only", false, "alias for --fetched")
 	showURL := fs.Bool("url", false, "show the full listing URL")
 	jsonOut := fs.Bool("json", false, "print results as a JSON array")
+	removed := fs.Bool("removed", false, "show only listings confirmed removed from the source (second 404 or 410); hidden otherwise")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -230,6 +239,7 @@ func runSearch(ctx context.Context, s *store.Store, args []string) error {
 		Limit:     *limit,
 		Fetched:   *fetched || *detailsOnly,
 		Unfetched: *unfetched,
+		Removed:   removedMode(*removed),
 	})
 	if err != nil {
 		return err

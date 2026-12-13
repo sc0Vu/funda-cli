@@ -190,6 +190,11 @@ func parseSearch(r *http.Request) (store.SearchQuery, error) {
 	if q.Limit, q.Offset, err = paging(v.Get("limit"), v.Get("offset")); err != nil {
 		return q, err
 	}
+	switch q.Removed = v.Get("removed"); q.Removed {
+	case "", store.RemovedInclude, store.RemovedOnly:
+	default:
+		return q, fmt.Errorf("removed must be include or only")
+	}
 	switch v.Get("details") {
 	case "", "any":
 	case "fetched":

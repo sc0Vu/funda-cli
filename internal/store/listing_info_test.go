@@ -104,3 +104,64 @@ func TestLifecycleAndPriceDrops(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchHidesRemoved(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	interval := func(string) time.Duration { return time.Hour }
+	for _, id := range []string{"a", "b", "c"} {
+		r := model.ListingRef{Source: "funda", ID: id, URL: "https://example.org/" + id, City: "Utrecht", TransactionType: "rent", FirstSeenAt: now, LastSeenAt: now}
+		if err := s.UpsertRefs(ctx, []model.ListingRef{r}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.RecordFetchSuccess(ctx, "funda", "a", "available", interval); err != nil {
+		t.Fatal(err)
+	}
+	// b: one 404 is only suspected removal; c: two 404s confirm removal.
+	for _, f := range []struct {
+		id    string
+		times int
+	}{{"b", 1}, {"c", 2}} {
+		for i := 0; i < f.times; i++ {
+			if err := s.RecordFetchFailure(ctx, "funda", f.id, 404, time.Minute); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	got := func(q SearchQuery) string {
+		t.Helper()
+		items, err := s.Search(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := ""
+		for _, l := range items {
+			out += l.ID
+		}
+		return out
+	}
+	if g := got(SearchQuery{}); g != "ab" {
+		t.Errorf("default: %q, want removed c hidden", g)
+	}
+	if g := got(SearchQuery{Removed: RemovedInclude}); g != "abc" {
+		t.Errorf("include removed: %q", g)
+	}
+	if g := got(SearchQuery{Removed: RemovedOnly}); g != "c" {
+		t.Errorf("only removed: %q", g)
+	}
+	if g := got(SearchQuery{ID: "c"}); g != "c" {
+		t.Errorf("lookup by ID: %q, want removed listing found", g)
+	}
+	if err := s.RecordFetchSuccess(ctx, "funda", "c", "available", interval); err != nil {
+		t.Fatal(err)
+	}
+	if g := got(SearchQuery{}); g != "abc" {
+		t.Errorf("after reopen: %q", g)
+	}
+}

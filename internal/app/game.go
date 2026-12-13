@@ -98,7 +98,7 @@ func runGame(ctx context.Context, s *store.Store, args []string) error {
 	if *mode == "rent" {
 		category = "rent"
 	}
-	ls, err := s.Search(ctx, store.SearchQuery{Source: *source, City: *city, Postcodes: postcodes, Category: category, Fetched: true, Limit: 10000})
+	ls, err := s.Search(ctx, store.SearchQuery{Source: *source, City: *city, Postcodes: postcodes, Category: category, Fetched: true, Removed: store.RemovedInclude, Limit: 10000})
 	if err != nil {
 		return err
 	}

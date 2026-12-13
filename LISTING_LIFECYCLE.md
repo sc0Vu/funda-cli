@@ -6,7 +6,7 @@
 
 - A successful enrichment sets `active` only for a recognized availability indicator (`available`, `beschikbaar`, `te huur`, `te koop`). An unknown indicator is `unknown`, not automatically active.
 - `under_offer`, `rented_subject_to_conditions`, etc. are `under_option`; sold/rented are `unavailable`.
-- First HTTP 404: `suspected_removed`; second 404 or HTTP 410: `removed`. Neither is deleted from SQLite.
+- First HTTP 404: `suspected_removed`; second 404 or HTTP 410: `removed`. Neither is deleted from SQLite. `removed` listings are hidden from `funda search`, `funda serve` and `GET /api/v1/listings` (lookups by ID still find them); `funda search --removed` or `removed=only` lists them, `removed=include` shows them alongside the rest. Price games still use them.
 - HTTP 403, 429, 5xx, transport errors: retain stored property details but set lifecycle availability to `unknown` until a successful verification; do not send new alerts on uncertain availability.
 - Reappearance with the same source ID after `removed`, `suspected_removed`, `unavailable` or `under_option` increments `generation` when confirmed active; notification keys include generation.
 - The `status_refresh` configuration specifies intervals by status; `next_check_at` prevents rechecking removed entries every cycle.

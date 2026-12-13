@@ -83,6 +83,14 @@ Now search locally by structured fields:
   --fetched
 ```
 
+Listings confirmed removed from the source (a second 404 or a 410) are
+hidden from `search` and `funda serve`; their rows stay in SQLite. List only
+those with `--removed`:
+
+```bash
+./funda search --city utrecht --removed
+```
+
 Narrow results to postcode areas. Each entry is a prefix: a district (`35`),
 a 4-digit area (`3511`) or a full postcode (`3511 AB`). An inclusive range
 `LO-HI` takes two entries of the same form (`1181-1189`, `3511AA-3511KZ`).
@@ -226,7 +234,7 @@ and URLs in stored send errors are replaced with `<url>`.
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/v1/listings` | `{"items": [...], "limit", "offset", "next_offset"}`. Items have the same fields as `funda search --json`. Query parameters: `source`, `category`, `city`, `postcode` (same syntax as `--postcode`), `min_price`, `max_price`, `min_area`, `min_bedrooms`, `details` (`fetched`, `unfetched`, `any`), `limit` (default 50, max 500), `offset`. |
+| `GET /api/v1/listings` | `{"items": [...], "limit", "offset", "next_offset"}`. Items have the same fields as `funda search --json`. Query parameters: `source`, `category`, `city`, `postcode` (same syntax as `--postcode`), `min_price`, `max_price`, `min_area`, `min_bedrooms`, `details` (`fetched`, `unfetched`, `any`), `removed` (`include` or `only`; removed listings are hidden by default), `limit` (default 50, max 500), `offset`. |
 | `GET /api/v1/listings/{source}/{id}` | One listing plus `first_seen_at`, `last_seen_at`, `rental_details`, `lifecycle`, `price_drops` and `applied_at`. |
 | `GET /api/v1/sources` | Registered sources with their categories. |
 | `GET /api/v1/cities` | Cities with their number of known listings. |

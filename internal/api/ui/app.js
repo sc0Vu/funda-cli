@@ -5,7 +5,7 @@
 const app = document.getElementById("app");
 const summary = document.getElementById("summary");
 
-const FILTERS = ["source", "category", "city", "postcode", "min_price", "max_price", "min_area", "min_bedrooms", "details", "limit", "offset", "view"];
+const FILTERS = ["source", "category", "city", "postcode", "min_price", "max_price", "min_area", "min_bedrooms", "details", "removed", "limit", "offset", "view"];
 
 let sourcesCache = null;
 let citiesCache = null;
@@ -334,6 +334,7 @@ function filterForm(params) {
       h("label", {}, "Min m²", input("min_area", { type: "number", min: 0 })),
       h("label", {}, "Bedrooms", input("min_bedrooms", { type: "number", min: 0 }))),
     h("label", {}, "Details", select("details", [["", "Any"], ["fetched", "Fetched only"], ["unfetched", "Not fetched"]])),
+    h("label", {}, "Removed listings", select("removed", [["", "Hide"], ["include", "Show too"], ["only", "Only removed"]])),
     h("label", {}, "Per page", select("limit", [["", "50"], ["100", "100"], ["250", "250"], ["500", "500"]])),
     h("button", { class: "primary", type: "submit" }, "Search"),
     h("button", { type: "button", onclick: () => setListHash(new URLSearchParams()) }, "Reset"));

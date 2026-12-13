@@ -432,7 +432,18 @@ type SearchQuery struct {
 	Offset    int
 	Fetched   bool
 	Unfetched bool
+	// Removed controls listings whose lifecycle status is "removed"
+	// (confirmed gone: a second 404 or a 410): "" hides them, RemovedInclude
+	// keeps them, RemovedOnly returns nothing else. A lookup by ID always
+	// finds them.
+	Removed string
 }
+
+// SearchQuery.Removed values.
+const (
+	RemovedInclude = "include"
+	RemovedOnly    = "only"
+)
 
 func (s *Store) Search(ctx context.Context, q SearchQuery) ([]model.Listing, error) {
 	var where []string
@@ -489,6 +500,12 @@ func (s *Store) Search(ctx context.Context, q SearchQuery) ([]model.Listing, err
 	if q.Unfetched {
 		where = append(where, "l.id IS NULL")
 	}
+	switch {
+	case q.Removed == RemovedOnly:
+		where = append(where, "lc.availability_status = 'removed'")
+	case q.Removed != RemovedInclude && q.ID == "":
+		where = append(where, "COALESCE(lc.availability_status,'') != 'removed'")
+	}
 	clause := ""
 	if len(where) > 0 {
 		clause = "WHERE " + strings.Join(where, " AND ")
@@ -510,6 +527,7 @@ SELECT r.source,r.id,r.url,r.transaction_type,r.city,
  CASE WHEN l.id IS NULL THEN 0 ELSE 1 END,r.last_seen_at
 FROM listing_refs r
 LEFT JOIN listings l ON l.source=r.source AND l.id=r.id
+LEFT JOIN listing_lifecycle lc ON lc.source=r.source AND lc.listing_id=r.id
 %s
 ORDER BY CASE WHEN l.price IS NULL THEN 1 ELSE 0 END,l.price ASC,r.city ASC,r.source ASC,r.id ASC
 LIMIT ? OFFSET ?`, clause)

@@ -45,6 +45,8 @@ go run ./cmd/funda watch list --config examples/monitor.yaml
 - Tests use `t.TempDir()` databases and no network.
 - Do not commit `*.db`, root `/monitor.json` or `/monitor.yaml` (personal
   configs), `.env` or `dist/`. `examples/` configs are tracked.
+- Scratch files (DB backups, captured pages, headers) go in `/local/`,
+  which is gitignored.
 - Update `README.md` and the relevant topic doc (`EMAIL_MONITORING.md`,
   `LISTING_LIFECYCLE.md`, `GAMES.md`, `DOCKER.md`) when behavior changes.
 

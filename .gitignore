@@ -36,6 +36,9 @@ go.work.sum
 *.db
 *.db-shm
 *.db-wal
+*.db.bak*
+# Local scratch files: DB backups, captured headers, sitemaps.
+/local/
 __pycache__
 /monitor.json
 site/funda.wasm

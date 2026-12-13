@@ -1,0 +1,62 @@
+[
+ {
+  "uuid": "57c60ca1-75ee-45b3-9255-1f07094d3ebf",
+  "project_availability_key": "available",
+  "availability_type": "available",
+  "counts_as_available": true,
+  "labels": {
+   "en-GB": "For rent",
+   "nl-NL": "Te huur"
+  }
+ },
+ {
+  "uuid": "4e3a880d-e5af-4ed0-b8de-e098d778eee2",
+  "project_availability_key": "in_option",
+  "availability_type": "potentially_available",
+  "counts_as_available": true,
+  "labels": {
+   "en-GB": "Reserved",
+   "nl-NL": "Onder optie"
+  }
+ },
+ {
+  "uuid": "c217d649-45e7-40f7-b3ee-cab40d22ca7f",
+  "project_availability_key": "toegewezen",
+  "availability_type": "potentially_available",
+  "counts_as_available": true,
+  "labels": {
+   "en-GB": "Toegewezen",
+   "nl-NL": "Toegewezen"
+  }
+ },
+ {
+  "uuid": "bb325359-98dd-490c-a1cb-6ca2e5a5829f",
+  "project_availability_key": "sold",
+  "availability_type": "not_available",
+  "counts_as_available": false,
+  "labels": {
+   "en-GB": "Rented",
+   "nl-NL": "Verhuurd"
+  }
+ },
+ {
+  "uuid": "b20ef088-ed72-11f1-b90e-02420a000164",
+  "project_availability_key": "rented_with_reservation",
+  "availability_type": "not_available",
+  "counts_as_available": false,
+  "labels": {
+   "en-GB": "Rented with reservation",
+   "nl-NL": "Verhuurd onder voorbehoud"
+  }
+ },
+ {
+  "uuid": "8dce1334-efd0-11f1-b90e-02420a000164",
+  "project_availability_key": "not_available",
+  "availability_type": "not_available",
+  "counts_as_available": false,
+  "labels": {
+   "en-GB": "Not available",
+   "nl-NL": "Niet beschikbaar"
+  }
+ }
+]

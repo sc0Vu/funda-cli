@@ -185,7 +185,10 @@ Besides Funda, funda-cli reads MVGM (ikwilhuren.nu), Kamernet,
 HousingAnywhere, Vesteda, Canvas and OurDomain. All are rentals except
 Funda. Canvas and OurDomain (both Greystar buildings) list room types,
 not single flats, with the building's postcode, so postcode ranges select
-whole buildings. See
+whole buildings. The exception is OurDomain Bullewijk, which is listed per
+flat (address, rent, m², bedrooms, energy label, real status) from its
+Presendoo availability app, and `funda apply` opens that flat's contact
+form. See
 [SOURCES.md](SOURCES.md) for discovery, field coverage and limits (for
 example, Vesteda has no postcodes, so postcode watches never match it).
 
@@ -197,6 +200,7 @@ funda enrich --source vesteda --city utrecht --limit 25
 funda sync --source canvas --city amsterdam
 funda sync --source ourdomain --city amsterdam
 funda search --source ourdomain --postcode 1101-1105   # building postcodes
+funda apply --source ourdomain amsterdam-bullewijk-15-a7  # a Bullewijk flat
 ```
 
 ### MVGM
@@ -453,14 +457,18 @@ funda apply fields --clear [--host www.funda.nl]
 ```
 
 `apply` prints the message, then opens a visible Chrome window: on Funda
-straight at the contact form (`makelaar-contact/?listingId=...`), on other
-sources at the listing page, where you open the contact form yourself. If
+straight at the contact form (`makelaar-contact/?listingId=...`), on
+OurDomain Bullewijk flats at the flat's Presendoo page with its contact
+form, on other sources at the listing page, where you open the contact
+form yourself. If
 the listing's details are missing or older than this feature, `apply`
 fetches them first. The window fills empty, visible form fields, matched by
 field type, name, id and label: your message in the first visible text box
 only, and name, email and phone by field type and name. Combined name fields
 ("Voor- en achternaam", "Volledige naam", "Full name") get your full name;
-"Voornaam" and "Achternaam" get the first and last part. Hidden fields and
+"Voornaam" and "Achternaam" get the first and last part. A bare "Naam" or
+"Name" gets the full name, or the first name when the form also asks for
+the last name. Hidden fields and
 captcha fields (reCAPTCHA, hCaptcha, Turnstile) are never touched. For a
 minute after the page opens it fills forms that appear later, and fills a
 field again if the page clears it while loading; it never overwrites a

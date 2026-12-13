@@ -28,15 +28,16 @@ var now = time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
 func TestParseCards(t *testing.T) {
 	got := ParseCards(readFixture(t, "book-now.html"))
 	const b = "https://www.thisisourdomain.nl"
+	const se = "https://ourdomain-amsterdam-south-east-rentcafewebsiteuk.securerc.co.uk/onlineleasing/shell-ourdomain-amsterdam-south-east/floorplans.aspx"
 	want := []Card{
 		{ID: "2-bedroom-2-bathroom-superior", URL: b + "/amsterdam-south-east-apartments/2-bedroom-2-bathroom-superior", Name: "2 Bedroom (2 Bathroom) Superior",
-			Building: "Amsterdam South East", City: "amsterdam", Kind: "2 Bedroom", Price: 2207.56, ServiceCost: 213.27, Label: "Available Now"},
+			Building: "Amsterdam South East", City: "amsterdam", Kind: "2 Bedroom", Price: 2207.56, ServiceCost: 213.27, Label: "Available Now", BookURL: se},
 		{ID: "executive-studio-diemen---short-stay", URL: b + "/amsterdam-diemen-apartments/executive-studio-diemen---short-stay", Name: "Studios",
-			Building: "Amsterdam Diemen", City: "amsterdam", Kind: "Studio", Price: 1090, ServiceCost: 200, Label: "Available Now"},
+			Building: "Amsterdam Diemen", City: "amsterdam", Kind: "Studio", Price: 1090, ServiceCost: 200, Label: "Available Now", BookURL: "https://thisisourdomain.securerc.co.uk/onlineleasing/ourdomain-amsterdam-diemen2/floorplans.aspx"},
 		{ID: "penthouse-collection", URL: b + "/apartments-bullewijk/penthouse-collection", Name: "Penthouse Collection",
-			Building: "Amsterdam Bullewijk", City: "amsterdam", Kind: "Penthouse", Price: 3500, ServiceCost: 145, Label: "Coming soon"},
+			Building: "Amsterdam Bullewijk", City: "amsterdam", Kind: "Penthouse", Price: 3500, ServiceCost: 145, Label: "Coming soon", BookURL: "https://ourdomain-amsterdam-bullewijk.presendoo.app/?unit_type=[%223b32f811-7ef7-4a83-ba39-06b7f3a1db14%22]"},
 		{ID: "1-bedroom-apartment", URL: b + "/amsterdam-south-east-apartments/1-bedroom-apartment", Name: "1 Bedroom Apartment",
-			Building: "Amsterdam South East", City: "amsterdam", Kind: "1 Bedroom", Price: 1083.88, ServiceCost: 195.68, Label: "Check Availability"},
+			Building: "Amsterdam South East", City: "amsterdam", Kind: "1 Bedroom", Price: 1083.88, ServiceCost: 195.68, Label: "Check Availability", BookURL: se},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("cards:\n got %+v\nwant %+v", got, want)
@@ -45,8 +46,10 @@ func TestParseCards(t *testing.T) {
 
 func TestParseBookNow(t *testing.T) {
 	body := readFixture(t, "book-now.html")
+	// The Bullewijk penthouse card links to Presendoo: its flats are listed
+	// one by one instead.
 	refs, err := ParseBookNow(body, "", now)
-	if err != nil || len(refs) != 4 {
+	if err != nil || len(refs) != 3 {
 		t.Fatalf("refs: %d %v", len(refs), err)
 	}
 	r := refs[0]
@@ -146,7 +149,7 @@ func TestParseCardsLastCardLabel(t *testing.T) {
 	}
 	// Without the button class, the text after LEARN MORE is used.
 	plain := []string{"Studio", "LEARN MORE", "Coming soon", "© 2026 OurDomain"}
-	if got := cardLabel("", plain); got != "Coming soon" {
+	if got, _ := cardLabel("", plain); got != "Coming soon" {
 		t.Errorf("fallback label: %q", got)
 	}
 }

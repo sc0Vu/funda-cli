@@ -8,9 +8,12 @@
 // Availability", "Coming soon"). Fetch reads the unit-type page for rent,
 // service charges, size and furnishing, and takes the status from the card.
 //
-// A listing is a unit type, not a single flat: per-unit availability lives
-// in RentCafe (behind a Cloudflare challenge) and Presendoo, which are not
-// used. The site's terms limit use to personal, non-commercial purposes.
+// For most buildings a listing is a unit type, not a single flat: their
+// per-unit availability lives in RentCafe, behind a Cloudflare challenge,
+// which is not used. Buildings whose cards link to Presendoo (Bullewijk) are
+// listed per flat from Presendoo's public API instead (see presendoo.go);
+// their unit-type cards are skipped. The site's terms limit use to personal,
+// non-commercial purposes.
 package ourdomain
 
 import (
@@ -26,6 +29,7 @@ import (
 	"time"
 
 	"github.com/sc0vu/funda-cli/internal/client"
+	"github.com/sc0vu/funda-cli/internal/logging"
 	"github.com/sc0vu/funda-cli/internal/model"
 )
 
@@ -61,7 +65,9 @@ func (Source) Fetch(ctx context.Context, profile string, timeout time.Duration, 
 	return Fetch(ctx, profile, timeout, ref)
 }
 
-// Sync reads the book-now page and returns one ref per unit type.
+// Sync reads the book-now page and returns one ref per unit type, and one
+// per flat for buildings on Presendoo. A Presendoo building that fails to
+// load is skipped with a warning; the rest of the city is still returned.
 func Sync(ctx context.Context, profile string, timeout time.Duration, city, category string) ([]model.ListingRef, error) {
 	switch category {
 	case "", "all", "rent":
@@ -76,7 +82,23 @@ func Sync(ctx context.Context, profile string, timeout time.Duration, city, cate
 	if err != nil {
 		return nil, fmt.Errorf("ourdomain book-now: %w", err)
 	}
-	return ParseBookNow(body, city, time.Now().UTC())
+	now := time.Now().UTC()
+	refs, err := ParseBookNow(body, city, now)
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range PresendooBuildings(ParseCards(body), city) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		p, err := loadProject(ctx, c, b.Prefix, false)
+		if err != nil {
+			logging.For(ctx, logging.ComponentSync).Warn("ourdomain: skipping Presendoo building", "building", b.Prefix, "err", err)
+			continue
+		}
+		refs = append(refs, UnitRefs(p, b.City, now)...)
+	}
+	return refs, nil
 }
 
 // Fetch loads the unit-type page and the (cached) book-now page for the
@@ -92,11 +114,18 @@ func Fetch(ctx context.Context, profile string, timeout time.Duration, ref model
 	if err != nil {
 		return model.Listing{}, nil, err
 	}
-	body, err := c.Get(ctx, ref.URL, headers())
+	if prefix, uuid, ok := unitRef(ref); ok {
+		return fetchUnit(ctx, c, ref, prefix, uuid)
+	}
+	card, err := cardFor(ctx, c, ref.ID)
 	if err != nil {
 		return model.Listing{}, nil, err
 	}
-	card, err := cardFor(ctx, c, ref.ID)
+	if presendooPrefix(card.BookURL) != "" {
+		// Listed per flat now: retire the unit-type listing.
+		return model.Listing{}, nil, &client.HTTPStatusError{Code: http.StatusGone, Status: "410 Gone (building is listed per flat)"}
+	}
+	body, err := c.Get(ctx, ref.URL, headers())
 	if err != nil {
 		return model.Listing{}, nil, err
 	}
@@ -156,13 +185,18 @@ type cachedPage struct {
 }
 
 func getPage(ctx context.Context, c *client.Client, u string) ([]byte, error) {
+	return getCached(ctx, c, u, headers())
+}
+
+// getCached gets u, reusing a response younger than pageTTL.
+func getCached(ctx context.Context, c *client.Client, u string, h http.Header) ([]byte, error) {
 	cache.Lock()
 	p, ok := cache.pages[u]
 	cache.Unlock()
 	if ok && time.Since(p.at) < pageTTL {
 		return p.body, nil
 	}
-	body, err := c.Get(ctx, u, headers())
+	body, err := c.Get(ctx, u, h)
 	if err != nil {
 		return nil, err
 	}
@@ -180,6 +214,8 @@ type Card struct {
 	Price, ServiceCost                  float64
 	// Label is the availability button text, e.g. "Available Now".
 	Label string
+	// BookURL is the button's link: a RentCafe or Presendoo page.
+	BookURL string
 }
 
 var (
@@ -265,7 +301,7 @@ func ParseCards(body []byte) []Card {
 		c.City = cityOf(c.Building)
 		c.Price = parseEuro(after(ts, "Base rent from"))
 		c.ServiceCost = parseEuro(after(ts, "Service costs", "Service charges"))
-		c.Label = cardLabel(p, ts)
+		c.Label, c.BookURL = cardLabel(p, ts)
 		out = append(out, c)
 	}
 	return out
@@ -274,8 +310,8 @@ func ParseCards(body []byte) []Card {
 // cardLabel returns the text of the card's availability button: the anchor
 // whose class has "black" and "w-button". Failing that, the text after
 // "LEARN MORE". Not the card's last text: the last card on the page runs on
-// to the footer.
-func cardLabel(card string, ts []string) string {
+// to the footer. link is the button's href, if any.
+func cardLabel(card string, ts []string) (label, link string) {
 	for _, m := range anchorRE.FindAllStringSubmatch(card, -1) {
 		cls := classRE.FindStringSubmatch(m[0])
 		if cls == nil {
@@ -283,10 +319,33 @@ func cardLabel(card string, ts []string) string {
 		}
 		classes := strings.Fields(cls[1])
 		if contains(classes, "black") && contains(classes, "w-button") {
-			return strings.Join(texts(m[1]), " ")
+			if h := hrefRE.FindStringSubmatch(m[0]); h != nil {
+				link = html.UnescapeString(h[1])
+			}
+			return strings.Join(texts(m[1]), " "), link
 		}
 	}
-	return after(ts, "LEARN MORE")
+	return after(ts, "LEARN MORE"), ""
+}
+
+// Building is a building whose flats are listed by Presendoo.
+type Building struct{ Prefix, City string }
+
+// PresendooBuildings returns the Presendoo projects linked from cards,
+// optionally limited to one city, once each.
+func PresendooBuildings(cards []Card, city string) []Building {
+	want := strings.ToLower(strings.TrimSpace(city))
+	seen := map[string]bool{}
+	var out []Building
+	for _, c := range cards {
+		p := presendooPrefix(c.BookURL)
+		if p == "" || seen[p] || (want != "" && c.City != want) {
+			continue
+		}
+		seen[p] = true
+		out = append(out, Building{Prefix: p, City: c.City})
+	}
+	return out
 }
 
 func contains(list []string, s string) bool {
@@ -309,7 +368,9 @@ func cityOf(building string) string {
 }
 
 // ParseBookNow turns the book-now page into refs, optionally limited to one
-// city. It fails when the page has no unit-type cards at all.
+// city. Cards of Presendoo buildings are skipped: their flats are listed
+// one by one (see PresendooBuildings). It fails when the page has no
+// unit-type cards at all.
 func ParseBookNow(body []byte, city string, now time.Time) ([]model.ListingRef, error) {
 	cards := ParseCards(body)
 	if len(cards) == 0 {
@@ -318,7 +379,7 @@ func ParseBookNow(body []byte, city string, now time.Time) ([]model.ListingRef, 
 	want := strings.ToLower(strings.TrimSpace(city))
 	var refs []model.ListingRef
 	for _, c := range cards {
-		if want != "" && c.City != want {
+		if (want != "" && c.City != want) || presendooPrefix(c.BookURL) != "" {
 			continue
 		}
 		refs = append(refs, model.ListingRef{

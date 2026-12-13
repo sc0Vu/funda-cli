@@ -412,8 +412,9 @@ async function renderDetail(gen, source, id) {
       h("div", { class: "price" }, fmtPrice(l.price)),
       h("dl", {}, facts.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
       h("div", { class: "links" },
-        extLink(l.url, "Open on " + l.source + " ↗"),
-        extLink(l.contact_url, "Contact form ↗")),
+        extLink(l.url, "Open on " + l.source + (l.contact_url === l.url ? " (contact form)" : "") + " ↗"),
+        l.contact_url !== l.url && extLink(l.contact_url, "Contact form ↗")),
+      l.contact_url && !l.applied_at && h("p", { class: "muted" }, "Apply with the form filled in: ", h("code", {}, `funda apply --source ${l.source} ${l.id}`)),
       !l.has_details && h("p", { class: "muted" }, "Fetch details with ", h("code", {}, `funda fetch --source ${l.source} ${l.id}`))));
 
   if (l.lifecycle) {

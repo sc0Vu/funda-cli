@@ -1,0 +1,360 @@
+{
+ "data": [
+  {
+   "unit_uuid": "d154d2c9-ccb5-4b76-a9f9-f4d3a2c609b9",
+   "fields": [
+    {
+     "field_uuid": "1fbe1f56-836c-4610-b7e3-42eb675acc32",
+     "name": "Postcode",
+     "type": "text",
+     "external_identifier": "postalCode",
+     "value": {
+      "text": "1101 BK"
+     }
+    },
+    {
+     "field_uuid": "f8266164-2ddb-4dd3-9b54-25dc4400a9f6",
+     "name": "Straat",
+     "type": "text",
+     "external_identifier": "street",
+     "value": {
+      "text": "Hondsrugweg"
+     }
+    },
+    {
+     "field_uuid": "8c6157f1-bca5-11f1-8a59-02420a00015c",
+     "name": "Apartment type",
+     "type": "unit_type",
+     "external_identifier": null,
+     "value": {
+      "unit_type": {
+       "uuid": "b05c9eb3-f7cb-4c48-a27e-c035f8d59ee1",
+       "name": "2-Bed Superior"
+      }
+     }
+    },
+    {
+     "field_uuid": "e903e887-30b9-4878-af5a-9f519fd36f37",
+     "name": "Base rent excl. service costs",
+     "type": "price",
+     "external_identifier": "rentPrice",
+     "value": {
+      "raw": "2450.0000"
+     }
+    },
+    {
+     "field_uuid": "92447720-438e-4522-8846-e9956b4cb973",
+     "name": "Service costs",
+     "type": "price",
+     "external_identifier": "serviceCosts",
+     "value": {
+      "raw": "175"
+     }
+    },
+    {
+     "field_uuid": "1273e26d-5e01-43fd-8cf4-514dea773d31",
+     "name": "Size",
+     "type": "surface",
+     "external_identifier": "livingArea",
+     "value": {
+      "raw": "94"
+     }
+    },
+    {
+     "field_uuid": "abeed07d-f646-4452-9ad3-81eff0bc45c0",
+     "name": "Number of bedrooms",
+     "type": "number",
+     "external_identifier": "bedrooms",
+     "value": {
+      "raw": "2"
+     }
+    },
+    {
+     "field_uuid": "ff0ac65b-dd19-40be-bcc0-d49a5bcb5a12",
+     "name": "Energy Label",
+     "type": "number",
+     "external_identifier": "energyLabel",
+     "value": {
+      "raw": "A+++"
+     }
+    },
+    {
+     "field_uuid": "5f90ed91-9907-4800-9ec8-d888d9986808",
+     "name": "Deposit",
+     "type": "price",
+     "external_identifier": "deposit",
+     "value": {
+      "raw": "4900"
+     }
+    }
+   ]
+  },
+  {
+   "unit_uuid": "2a0f6db0-415b-4b77-a0c1-d309ab2a1f05",
+   "fields": [
+    {
+     "field_uuid": "1fbe1f56-836c-4610-b7e3-42eb675acc32",
+     "name": "Postcode",
+     "type": "text",
+     "external_identifier": "postalCode",
+     "value": {
+      "text": "1101 BK"
+     }
+    },
+    {
+     "field_uuid": "f8266164-2ddb-4dd3-9b54-25dc4400a9f6",
+     "name": "Straat",
+     "type": "text",
+     "external_identifier": "street",
+     "value": {
+      "text": "Hondsrugweg"
+     }
+    },
+    {
+     "field_uuid": "8c6157f1-bca5-11f1-8a59-02420a00015c",
+     "name": "Apartment type",
+     "type": "unit_type",
+     "external_identifier": null,
+     "value": {
+      "unit_type": {
+       "uuid": "e5d61b14-e33b-4014-b235-0a9207738d0c",
+       "name": "1-Bed Standard"
+      }
+     }
+    },
+    {
+     "field_uuid": "e903e887-30b9-4878-af5a-9f519fd36f37",
+     "name": "Base rent excl. service costs",
+     "type": "price",
+     "external_identifier": "rentPrice",
+     "value": {
+      "raw": "1140.0000"
+     }
+    },
+    {
+     "field_uuid": "92447720-438e-4522-8846-e9956b4cb973",
+     "name": "Service costs",
+     "type": "price",
+     "external_identifier": "serviceCosts",
+     "value": {
+      "raw": "175"
+     }
+    },
+    {
+     "field_uuid": "1273e26d-5e01-43fd-8cf4-514dea773d31",
+     "name": "Size",
+     "type": "surface",
+     "external_identifier": "livingArea",
+     "value": {
+      "raw": "49"
+     }
+    },
+    {
+     "field_uuid": "abeed07d-f646-4452-9ad3-81eff0bc45c0",
+     "name": "Number of bedrooms",
+     "type": "number",
+     "external_identifier": "bedrooms",
+     "value": {
+      "raw": "1"
+     }
+    },
+    {
+     "field_uuid": "ff0ac65b-dd19-40be-bcc0-d49a5bcb5a12",
+     "name": "Energy Label",
+     "type": "number",
+     "external_identifier": "energyLabel",
+     "value": {
+      "raw": "A+++"
+     }
+    },
+    {
+     "field_uuid": "5f90ed91-9907-4800-9ec8-d888d9986808",
+     "name": "Deposit",
+     "type": "price",
+     "external_identifier": "deposit",
+     "value": {
+      "raw": "2280"
+     }
+    }
+   ]
+  },
+  {
+   "unit_uuid": "becc72c0-7f63-4a52-b03d-686ee9aa41bb",
+   "fields": [
+    {
+     "field_uuid": "1fbe1f56-836c-4610-b7e3-42eb675acc32",
+     "name": "Postcode",
+     "type": "text",
+     "external_identifier": "postalCode",
+     "value": {
+      "text": "1101 BK"
+     }
+    },
+    {
+     "field_uuid": "f8266164-2ddb-4dd3-9b54-25dc4400a9f6",
+     "name": "Straat",
+     "type": "text",
+     "external_identifier": "street",
+     "value": {
+      "text": "Hondsrugweg"
+     }
+    },
+    {
+     "field_uuid": "8c6157f1-bca5-11f1-8a59-02420a00015c",
+     "name": "Apartment type",
+     "type": "unit_type",
+     "external_identifier": null,
+     "value": {
+      "unit_type": {
+       "uuid": "d10bd579-774a-4a80-8fa8-c0e642666805",
+       "name": "1-Bed Superior"
+      }
+     }
+    },
+    {
+     "field_uuid": "e903e887-30b9-4878-af5a-9f519fd36f37",
+     "name": "Base rent excl. service costs",
+     "type": "price",
+     "external_identifier": "rentPrice",
+     "value": {
+      "raw": "2175.0000"
+     }
+    },
+    {
+     "field_uuid": "92447720-438e-4522-8846-e9956b4cb973",
+     "name": "Service costs",
+     "type": "price",
+     "external_identifier": "serviceCosts",
+     "value": {
+      "raw": "175"
+     }
+    },
+    {
+     "field_uuid": "1273e26d-5e01-43fd-8cf4-514dea773d31",
+     "name": "Size",
+     "type": "surface",
+     "external_identifier": "livingArea",
+     "value": {
+      "raw": "66"
+     }
+    },
+    {
+     "field_uuid": "abeed07d-f646-4452-9ad3-81eff0bc45c0",
+     "name": "Number of bedrooms",
+     "type": "number",
+     "external_identifier": "bedrooms",
+     "value": {
+      "raw": "1"
+     }
+    },
+    {
+     "field_uuid": "ff0ac65b-dd19-40be-bcc0-d49a5bcb5a12",
+     "name": "Energy Label",
+     "type": "number",
+     "external_identifier": "energyLabel",
+     "value": {
+      "raw": "A+++"
+     }
+    },
+    {
+     "field_uuid": "5f90ed91-9907-4800-9ec8-d888d9986808",
+     "name": "Deposit",
+     "type": "price",
+     "external_identifier": "deposit",
+     "value": {
+      "raw": "4350"
+     }
+    }
+   ]
+  },
+  {
+   "unit_uuid": "2674b367-5fed-4502-8cea-a4fead00cc4c",
+   "fields": [
+    {
+     "field_uuid": "1fbe1f56-836c-4610-b7e3-42eb675acc32",
+     "name": "Postcode",
+     "type": "text",
+     "external_identifier": "postalCode",
+     "value": {
+      "text": "1101 BK"
+     }
+    },
+    {
+     "field_uuid": "f8266164-2ddb-4dd3-9b54-25dc4400a9f6",
+     "name": "Straat",
+     "type": "text",
+     "external_identifier": "street",
+     "value": {
+      "text": "Hondsrugweg"
+     }
+    },
+    {
+     "field_uuid": "8c6157f1-bca5-11f1-8a59-02420a00015c",
+     "name": "Apartment type",
+     "type": "unit_type",
+     "external_identifier": null,
+     "value": {
+      "unit_type": {
+       "uuid": "e5d61b14-e33b-4014-b235-0a9207738d0c",
+       "name": "1-Bed Standard"
+      }
+     }
+    },
+    {
+     "field_uuid": "e903e887-30b9-4878-af5a-9f519fd36f37",
+     "name": "Base rent excl. service costs",
+     "type": "price",
+     "external_identifier": "rentPrice",
+     "value": {
+      "raw": "1140.0000"
+     }
+    },
+    {
+     "field_uuid": "92447720-438e-4522-8846-e9956b4cb973",
+     "name": "Service costs",
+     "type": "price",
+     "external_identifier": "serviceCosts",
+     "value": {
+      "raw": "175"
+     }
+    },
+    {
+     "field_uuid": "1273e26d-5e01-43fd-8cf4-514dea773d31",
+     "name": "Size",
+     "type": "surface",
+     "external_identifier": "livingArea",
+     "value": {
+      "raw": "50"
+     }
+    },
+    {
+     "field_uuid": "abeed07d-f646-4452-9ad3-81eff0bc45c0",
+     "name": "Number of bedrooms",
+     "type": "number",
+     "external_identifier": "bedrooms",
+     "value": {
+      "raw": "1"
+     }
+    },
+    {
+     "field_uuid": "ff0ac65b-dd19-40be-bcc0-d49a5bcb5a12",
+     "name": "Energy Label",
+     "type": "number",
+     "external_identifier": "energyLabel",
+     "value": {
+      "raw": "A+++"
+     }
+    },
+    {
+     "field_uuid": "5f90ed91-9907-4800-9ec8-d888d9986808",
+     "name": "Deposit",
+     "type": "price",
+     "external_identifier": "deposit",
+     "value": {
+      "raw": "2280"
+     }
+    }
+   ]
+  }
+ ]
+}

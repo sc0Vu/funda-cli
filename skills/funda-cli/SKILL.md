@@ -121,7 +121,10 @@ Vesteda listings have no postcode, so `--postcode` and watch `postcodes`
 never match them; filter Vesteda by city. HousingAnywhere covers only the
 first 23 results per city. Canvas and OurDomain listings are room/unit
 types in Greystar buildings, not single flats; their postcode is the
-building's, so postcode ranges match whole buildings.
+building's, so postcode ranges match whole buildings. OurDomain Bullewijk
+is the exception: one listing per flat (IDs like
+`amsterdam-bullewijk-15-a7`) with real status, size and energy label, and
+`funda apply` opens the flat's Presendoo contact form.
 
 ## Rules for agents
 

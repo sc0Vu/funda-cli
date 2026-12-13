@@ -15,7 +15,8 @@ names. Examples: `examples/monitor.json`, `examples/monitor.yaml`.
   `housinganywhere`, `vesteda`, `canvas`, `ourdomain` (see `SOURCES.md`).
   Vesteda has no postcodes: give Vesteda watches no `postcodes`, or they
   never match. Canvas and OurDomain listings carry their building's
-  postcode, so postcode ranges work. Canvas and OurDomain buildings are
+  postcode, so postcode ranges work (OurDomain Bullewijk, postcode 1101,
+  is listed per flat with real availability). Canvas and OurDomain buildings are
   filed under `amsterdam` (Diemen, Bullewijk, South East) or `utrecht`.
 - `city` and/or `cities`: at least one. Use the city on the listing, which
   is often a suburb, not the nearest big city. Check what exists:

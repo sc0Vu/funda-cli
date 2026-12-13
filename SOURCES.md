@@ -11,7 +11,7 @@ Run `funda sync --help` to see the list built into your binary.
 | `housinganywhere` | housinganywhere.com | rent | One city search page per city | Mid-term furnished; first 23 results per city only |
 | `vesteda` | vesteda.com | rent | Nationwide sitemap (~480 units) | Mid-rent landlord; no postcode |
 | `canvas` | canvas-world.com (Greystar) | rent | Sitemap, then each Dutch building page | One listing per room type, not per flat; Amsterdam (Bullewijk, Diemen) and Utrecht |
-| `ourdomain` | thisisourdomain.nl (Greystar) | rent | `/book-now` page | One listing per unit type; Amsterdam (South East, Diemen, Bullewijk) |
+| `ourdomain` | thisisourdomain.nl (Greystar) | rent | `/book-now` page; Presendoo API for Bullewijk | One listing per unit type (South East, Diemen); one per flat in Bullewijk |
 
 ```sh
 funda sync    --source kamernet --category rent          # nationwide, city ignored
@@ -38,17 +38,19 @@ funda search  --source all --city utrecht --fetched
 | Income requirement | no | no | yes (one-earner gross monthly income) |
 | Rental details | deposit, available from, utilities in conditions | deposit, monthly service costs, available from, stay rules | service costs, available from, required income |
 
-| Field | canvas | ourdomain |
-|---|---|---|
-| Price | lowest monthly rent of the room type | "base rent from" of the unit type, excl. service charges |
-| Living area | lower bound of the size range | lower bound of the size range |
-| Bedrooms | from the room-type name (`1-bed`, `2 Bedroom`); studios 0 | from the name or card; studios 0 |
-| Postcode | the building's | the building's (page footer) |
-| Address | building street and room-type name | building street and unit-type name |
-| Coordinates | no | the building's, except Bullewijk |
-| Energy label | no | no |
-| Status | available (units free), rented (none free), unknown (no count) | available ("Available Now"), coming_soon, unknown ("Check Availability") |
-| Rental details | none | lowest service charge; furnishing in conditions |
+| Field | canvas | ourdomain (unit types) | ourdomain Bullewijk (flats) |
+|---|---|---|---|
+| ID | floor plan number | unit-type slug | `amsterdam-bullewijk-<unit no>`, e.g. `amsterdam-bullewijk-15-a7` |
+| Price | lowest monthly rent of the room type | "base rent from" of the unit type, excl. service charges | the flat's base rent, excl. service costs |
+| Living area | lower bound of the size range | lower bound of the size range | the flat's |
+| Bedrooms | from the room-type name (`1-bed`, `2 Bedroom`); studios 0 | from the name or card; studios 0 | the flat's |
+| Postcode | the building's | the building's (page footer) | the flat's |
+| Address | building street and room-type name | building street and unit-type name | street, house number and unit type |
+| Coordinates | no | the building's | no |
+| Energy label | no | no | yes |
+| Status | available (units free), rented (none free), unknown (no count) | available ("Available Now"), coming_soon, unknown ("Check Availability") | available ("For rent"), under option ("Reserved", "Toegewezen"), rented ("Rented", "Rented with reservation", "Not available") |
+| Rental details | none | lowest service charge; furnishing in conditions | service costs, deposit, unit type in conditions |
+| Contact page (`apply`) | the listing page | the listing page | the flat's Presendoo page with its contact form |
 
 ## Limits
 
@@ -64,9 +66,10 @@ funda search  --source all --city utrecht --fetched
 - **Kamernet** hides house numbers; coordinates are the postcode centre.
 - **Vesteda** sitemap `lastmod` values are not updated per unit, so changes
   are picked up by the regular `refresh_after` refresh, not by lastmod.
-- **Canvas and OurDomain list room/unit types, not single flats.** Per-unit
-  availability lives in RentCafe (`securerc.co.uk`, behind a Cloudflare
-  challenge) and Presendoo, which are not used. A Canvas status flips to
+- **Canvas and OurDomain list room/unit types, not single flats**, except
+  OurDomain Bullewijk. Per-unit availability for the other buildings lives
+  in RentCafe (`securerc.co.uk`), behind a Cloudflare challenge that is not
+  solved or bypassed, so it is not used. A Canvas status flips to
   `available` when the building page reports at least one free unit of
   that type. Both are Greystar sites: Diemen and Bullewijk appear in both.
 - **Canvas** reads the building pages' embedded Next.js data. Floor plans
@@ -85,8 +88,18 @@ funda search  --source all --city utrecht --fetched
   comes from the book-now page: when it fails to load, the fetch fails and
   the stored status is kept. A unit type no longer on the book-now page is
   reported as a 404 even if its own page still loads.
+- **OurDomain Bullewijk** (and any other building whose book-now cards
+  link to `<project>.presendoo.app`) is listed per flat from Presendoo's
+  public JSON API (`api.presendoo.app/public/api/projects/...`): the unit
+  list and availabilities on every sync, plus one larger per-unit fields
+  request (about 1.5 MB) when flats are fetched. Responses are reused for
+  10 minutes. Its unit-type cards are skipped, and unit-type listings
+  stored before are retired with a 410, so they go to `removed`. A flat
+  Presendoo no longer lists is a 404. If Presendoo fails during a sync, the
+  building is skipped with a warning and the other buildings are kept.
 - Requests are sequential and follow each site's `robots.txt`; no login,
-  no search APIs, no challenge handling. Kamernet, HousingAnywhere,
+  no search APIs (Presendoo's public availability API, which its own
+  unit pages call, is the one JSON API used), no challenge handling. Kamernet, HousingAnywhere,
   Vesteda and OurDomain restrict automated access in their terms of use
   (OurDomain: personal, non-commercial use only); Canvas's terms were not
   reviewed. Running these sources is your decision and responsibility.

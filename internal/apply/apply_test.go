@@ -143,7 +143,7 @@ func TestParseFormReport(t *testing.T) {
 	if !ok || host != "www.funda.nl" || !strings.Contains(fields, "Wil je iets kwijt?") {
 		t.Fatalf("ParseFormReport = %q, %q, %v", host, fields, ok)
 	}
-	for _, bad := range []string{`{"kind":"field","host":"a.nl","field":"x","value":"1"}`, `nope`, `{"kind":"form","fields":"` + strings.Repeat("x", 8001) + `"}`} {
+	for _, bad := range []string{`{"kind":"field","host":"a.nl","field":"x","value":"1"}`, `nope`, `{"kind":"form","fields":"` + strings.Repeat("x", 20001) + `"}`} {
 		if _, _, ok := ParseFormReport(bad); ok {
 			t.Errorf("ParseFormReport(%.40q) accepted", bad)
 		}

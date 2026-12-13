@@ -61,6 +61,8 @@ watches:
 # after you confirm the application; see "funda apply fields".
 # apply:
 #   name: Sam de Vries
+#   first_name: Sam        # optional, for separate first/last name fields
+#   last_name: de Vries
 #   email: sam@example.org
 #   phone: "0612345678"
 #   message: |

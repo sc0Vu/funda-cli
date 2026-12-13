@@ -56,3 +56,16 @@ func TestPostcodeFromURL(t *testing.T) {
 		}
 	}
 }
+
+func TestContactURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://ikwilhuren.nu/object/utrecht-3554bt-44-cornelis-roobolstraat-a488aa4cc068b9916a23582944e74efe/": "https://ikwilhuren.nu/bezichtigingsaanvraag/a488aa4cc068b9916a23582944e74efe/",
+		"https://ikwilhuren.nu/object/x-a488aa4cc068b9916a23582944e74efe":                                        "https://ikwilhuren.nu/bezichtigingsaanvraag/a488aa4cc068b9916a23582944e74efe/",
+		"https://ikwilhuren.nu/huurwoningen/utrecht/":                                                            "",
+		"https://ikwilhuren.nu/object/no-hash/":                                                                  "",
+	} {
+		if got := ContactURL(in); got != want {
+			t.Errorf("%s: got %q, want %q", in, got, want)
+		}
+	}
+}

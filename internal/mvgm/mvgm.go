@@ -158,7 +158,7 @@ func Fetch(ctx context.Context, profile string, timeout time.Duration, ref model
 	raw := string(body)
 	text := normalizeText(raw)
 
-	l := model.Listing{Source: "mvgm", ID: ref.ID, URL: ref.URL, City: ref.City, TransactionType: "rent", FetchedAt: time.Now().UTC().Format(time.RFC3339)}
+	l := model.Listing{Source: "mvgm", ID: ref.ID, URL: ref.URL, ContactURL: ContactURL(ref.URL), City: ref.City, TransactionType: "rent", FetchedAt: time.Now().UTC().Format(time.RFC3339)}
 	d := model.RentalDetails{Source: "mvgm", ListingID: ref.ID, RawConditions: extractIncomeBlock(text)}
 
 	if m := addressRE.FindStringSubmatch(text); len(m) > 0 {
@@ -365,4 +365,18 @@ func postcodeFromURL(raw string) string {
 		return ""
 	}
 	return m[1] + strings.ToUpper(m[2])
+}
+
+var objectHashRE = regexp.MustCompile(`/object/[^/]*-([0-9a-f]{32})/?$`)
+
+// ContactURL is the viewing-request form ("Ik heb belangstelling") of an
+// object page: /object/<slug>-<hash>/ -> /bezichtigingsaanvraag/<hash>/.
+// It needs an ikwilhuren.nu login; logged out, the site sends you to
+// its login page. Empty when the URL has no object hash.
+func ContactURL(objectURL string) string {
+	m := objectHashRE.FindStringSubmatch(objectURL)
+	if m == nil {
+		return ""
+	}
+	return "https://ikwilhuren.nu/bezichtigingsaanvraag/" + m[1] + "/"
 }

@@ -137,7 +137,10 @@ is the exception: one listing per flat (IDs like
 - `funda game ...` is interactive; do not run it.
 - `funda apply <id>` opens Chrome for the user to send an application
   themselves and waits for them at a prompt; run it only when the user asks.
-  It never submits the form. `funda apply --no-browser <id>` prints the
+  It never submits the form. MVGM opens its viewing-request form, which
+  needs the user's ikwilhuren.nu login in apply's Chrome window. The
+  `apply` config takes optional `first_name`/`last_name`.
+  `funda apply --no-browser <id>` prints the
   message from the config's `apply` template; `funda apply list --json`
   lists recorded applications (`source`, `listing_id`, `applied_at`,
   `address`, `city`, `price`, `url`). Watches skip applied listings.

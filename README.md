@@ -437,6 +437,10 @@ Add an `apply` section to your monitor config:
 ```yaml
 apply:
   name: Sam de Vries
+  # first_name/last_name: optional, for forms with separate fields. Without
+  # them name is split at the first space ("Sam" / "de Vries").
+  first_name: Sam
+  last_name: de Vries
   email: sam@example.org
   phone: "0612345678"
   message: |
@@ -457,10 +461,16 @@ funda apply fields --clear [--host www.funda.nl]
 ```
 
 `apply` prints the message, then opens a visible Chrome window: on Funda
-straight at the contact form (`makelaar-contact/?listingId=...`), on
-OurDomain Bullewijk flats at the flat's Presendoo page with its contact
+straight at the contact form (`makelaar-contact/?listingId=...`), on MVGM
+at the viewing-request form (`ikwilhuren.nu/bezichtigingsaanvraag/...`),
+on OurDomain Bullewijk flats at the flat's Presendoo page with its contact
 form, on other sources at the listing page, where you open the contact
-form yourself. If
+form yourself. MVGM needs a free ikwilhuren.nu account: log in once in the
+window `apply` opens. The login stays in apply's own Chrome profile, so
+later runs open the form directly. Its form has several steps; each
+profile value goes into the first matching field only, so co-tenant
+fields stay empty, and name prefixes (tussenvoegsel) and initials are
+left for you. If
 the listing's details are missing or older than this feature, `apply`
 fetches them first. The window fills empty, visible form fields, matched by
 field type, name, id and label: your message in the first visible text box

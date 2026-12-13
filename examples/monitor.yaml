@@ -29,8 +29,8 @@ watches:
     notify: [telegram_personal]
 
   # Canvas lists room types in Greystar buildings (Amsterdam Bullewijk and
-  # Diemen are filed under amsterdam). OurDomain works the same way but has
-  # no postcode.
+  # Diemen are filed under amsterdam). OurDomain works the same way. Both
+  # carry the building's postcode, so postcode ranges select buildings.
   - name: amsterdam-rent-canvas
     source: canvas
     category: rent

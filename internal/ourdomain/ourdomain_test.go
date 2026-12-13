@@ -60,9 +60,10 @@ func TestParseBookNow(t *testing.T) {
 func TestParseDetail(t *testing.T) {
 	ref := model.ListingRef{Source: Key, ID: "1-bedroom-apartment", URL: "https://www.thisisourdomain.nl/amsterdam-south-east-apartments/1-bedroom-apartment", City: "amsterdam", TransactionType: "rent"}
 	card := Card{ID: ref.ID, Label: "Available Now", Kind: "1 Bedroom"}
-	l, d := ParseDetail(readFixture(t, "unit.html"), ref, &card)
+	l, d := ParseDetail(readFixture(t, "unit.html"), ref, &card, nil)
 	want := model.Listing{Source: Key, ID: ref.ID, URL: ref.URL, TransactionType: "rent", City: "amsterdam",
-		Address: "1 Bedroom Apartment, Amsterdam South East", Price: 1083.88, LivingArea: 37, Bedrooms: 1, Status: "available"}
+		Address: "Markelerbergpad 5 – 1 Bedroom Apartment", PostalCode: "1105AW", Latitude: 52.2975543, Longitude: 4.9577988,
+		Price: 1083.88, LivingArea: 37, Bedrooms: 1, Status: "available"}
 	if !reflect.DeepEqual(l, want) {
 		t.Fatalf("listing:\n got %+v\nwant %+v", l, want)
 	}
@@ -72,12 +73,38 @@ func TestParseDetail(t *testing.T) {
 
 	// Without a card the status is unknown; a page without specs falls back
 	// to the card.
-	if l, _ := ParseDetail(readFixture(t, "unit.html"), ref, nil); l.Status != "" {
+	if l, _ := ParseDetail(readFixture(t, "unit.html"), ref, nil, nil); l.Status != "" {
 		t.Errorf("status without card: %q", l.Status)
 	}
-	l, d = ParseDetail([]byte("<html><title>x</title></html>"), ref, &Card{Name: "Studio", Building: "Amsterdam Diemen", Price: 1090, ServiceCost: 200, Label: "Check Availability"})
-	if l.Price != 1090 || l.Status != "" || d == nil || d.ServiceCost != 200 {
+	l, d = ParseDetail([]byte("<html><title>x</title></html>"), ref, &Card{Name: "Studio", Building: "Amsterdam Diemen", Price: 1090, ServiceCost: 200, Label: "Check Availability"}, nil)
+	if l.Price != 1090 || l.Status != "" || d == nil || d.ServiceCost != 200 || l.PostalCode != "" || l.Address != "Studio, Amsterdam Diemen" {
 		t.Errorf("fallback: %+v %+v", l, d)
+	}
+
+	// A unit page without a footer address takes it from the building page.
+	l, _ = ParseDetail([]byte("<html><title>Rent One Bedroom Standard | OurDomain Amsterdam Bullewijk</title></html>"), ref, nil, readFixture(t, "building-home.html"))
+	if l.PostalCode != "1101BK" || l.Address != "Hondsrugweg 15A – One Bedroom Standard" || l.Latitude != 0 {
+		t.Errorf("building fallback: %+v", l)
+	}
+}
+
+func TestParseFooterAddress(t *testing.T) {
+	cases := map[string]FooterAddress{
+		"unit.html":          {Street: "Markelerbergpad 5", PostalCode: "1105AW", Latitude: 52.2975543, Longitude: 4.9577988},
+		"footer-diemen.html": {Street: "Dalsteindreef 6002", PostalCode: "1112XJ", Latitude: 52.3291834, Longitude: 4.9546941},
+		"building-home.html": {Street: "Hondsrugweg 15A", PostalCode: "1101BK"},
+	}
+	for name, want := range cases {
+		got, ok := ParseFooterAddress(readFixture(t, name))
+		if !ok || got != want {
+			t.Errorf("%s: %+v %v, want %+v", name, got, ok, want)
+		}
+	}
+	if _, ok := ParseFooterAddress(readFixture(t, "book-now.html")); ok {
+		t.Error("page without footer address should not match")
+	}
+	if got := buildingSlug("Amsterdam  Bullewijk"); got != "amsterdam-bullewijk" {
+		t.Errorf("buildingSlug: %q", got)
 	}
 }
 

@@ -120,7 +120,8 @@ funda check --config monitor.yaml                      # one cycle with alerts
 Vesteda listings have no postcode, so `--postcode` and watch `postcodes`
 never match them; filter Vesteda by city. HousingAnywhere covers only the
 first 23 results per city. Canvas and OurDomain listings are room/unit
-types in Greystar buildings, not single flats; OurDomain has no postcode.
+types in Greystar buildings, not single flats; their postcode is the
+building's, so postcode ranges match whole buildings.
 
 ## Rules for agents
 

@@ -11,7 +11,7 @@ Run `funda sync --help` to see the list built into your binary.
 | `housinganywhere` | housinganywhere.com | rent | One city search page per city | Mid-term furnished; first 23 results per city only |
 | `vesteda` | vesteda.com | rent | Nationwide sitemap (~480 units) | Mid-rent landlord; no postcode |
 | `canvas` | canvas-world.com (Greystar) | rent | Sitemap, then each Dutch building page | One listing per room type, not per flat; Amsterdam (Bullewijk, Diemen) and Utrecht |
-| `ourdomain` | thisisourdomain.nl (Greystar) | rent | `/book-now` page | One listing per unit type; Amsterdam (South East, Diemen, Bullewijk); no postcode |
+| `ourdomain` | thisisourdomain.nl (Greystar) | rent | `/book-now` page | One listing per unit type; Amsterdam (South East, Diemen, Bullewijk) |
 
 ```sh
 funda sync    --source kamernet --category rent          # nationwide, city ignored
@@ -43,9 +43,9 @@ funda search  --source all --city utrecht --fetched
 | Price | lowest monthly rent of the room type | "base rent from" of the unit type, excl. service charges |
 | Living area | lower bound of the size range | lower bound of the size range |
 | Bedrooms | from the room-type name (`1-bed`, `2 Bedroom`); studios 0 | from the name or card; studios 0 |
-| Postcode | the building's | no |
-| Address | building street and room-type name | unit-type name and building |
-| Coordinates | no | no |
+| Postcode | the building's | the building's (page footer) |
+| Address | building street and room-type name | building street and unit-type name |
+| Coordinates | no | the building's, except Bullewijk |
 | Energy label | no | no |
 | Status | available (units free), rented (none free), unknown (no count) | available ("Available Now"), coming_soon, unknown ("Check Availability") |
 | Rental details | none | lowest service charge; furnishing in conditions |

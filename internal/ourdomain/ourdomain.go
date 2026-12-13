@@ -103,7 +103,15 @@ func Fetch(ctx context.Context, profile string, timeout time.Duration, ref model
 			}
 		}
 	}
-	l, d := ParseDetail(body, ref, card)
+	// Bullewijk unit pages have no footer address; the building's home page
+	// does.
+	var building []byte
+	if _, ok := ParseFooterAddress(body); !ok && card != nil {
+		if slug := buildingSlug(card.Building); slug != "" {
+			building, _ = getPage(ctx, c, baseURL+"/"+slug+"/home")
+		}
+	}
+	l, d := ParseDetail(body, ref, card, building)
 	l.FetchedAt = time.Now().UTC().Format(time.RFC3339)
 	return l, d, nil
 }
@@ -282,8 +290,9 @@ func ParseBookNow(body []byte, city string, now time.Time) ([]model.ListingRef, 
 var pageTitleRE = regexp.MustCompile(`(?is)<title>(.*?)</title>`)
 
 // ParseDetail reads a unit-type page. card, if not nil, supplies the status
-// and fills in what the page lacks.
-func ParseDetail(body []byte, ref model.ListingRef, card *Card) (model.Listing, *model.RentalDetails) {
+// and fills in what the page lacks. buildingPage, if not nil, is the
+// building's home page, used for the address when the unit page has none.
+func ParseDetail(body []byte, ref model.ListingRef, card *Card, buildingPage []byte) (model.Listing, *model.RentalDetails) {
 	ts := texts(string(body))
 	l := model.Listing{
 		Source:          Key,
@@ -298,9 +307,10 @@ func ParseDetail(body []byte, ref model.ListingRef, card *Card) (model.Listing, 
 	if m := pageTitleRE.FindSubmatch(body); m != nil {
 		// "Rent 1 Bedroom Apartment | OurDomain Amsterdam South East"
 		t := strings.TrimSpace(html.UnescapeString(string(m[1])))
-		left, right, _ := strings.Cut(t, "|")
-		name = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(left), "Rent "))
-		building = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(right), "OurDomain "))
+		if left, right, ok := strings.Cut(t, "|"); ok {
+			name = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(left), "Rent "))
+			building = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(right), "OurDomain "))
+		}
 	}
 	var service float64
 	if s := after(ts, "Service Charges"); s != "" {
@@ -324,7 +334,17 @@ func ParseDetail(body []byte, ref model.ListingRef, card *Card) (model.Listing, 
 		}
 		l.Status = statusOf(card.Label)
 	}
-	l.Address = joinNonEmpty(", ", name, building)
+	addr, ok := ParseFooterAddress(body)
+	if !ok && buildingPage != nil {
+		addr, ok = ParseFooterAddress(buildingPage)
+	}
+	if ok {
+		l.Address = joinNonEmpty(" – ", addr.Street, name)
+		l.PostalCode = addr.PostalCode
+		l.Latitude, l.Longitude = addr.Latitude, addr.Longitude
+	} else {
+		l.Address = joinNonEmpty(", ", name, building)
+	}
 	l.Bedrooms = bedrooms(name)
 	if l.Bedrooms == 0 && card != nil {
 		l.Bedrooms = bedrooms(card.Kind)
@@ -337,6 +357,65 @@ func ParseDetail(body []byte, ref model.ListingRef, card *Card) (model.Listing, 
 		}
 	}
 	return l, d
+}
+
+// FooterAddress is a building's address from the page footer.
+type FooterAddress struct {
+	Street, PostalCode  string
+	Latitude, Longitude float64
+}
+
+var (
+	anchorRE   = regexp.MustCompile(`(?s)<a\s[^>]*>(.*?)</a>`)
+	hrefRE     = regexp.MustCompile(`href="([^"]*)"`)
+	postcodeRE = regexp.MustCompile(`\b([1-9][0-9]{3}) ?([A-Z]{2})\b`)
+	streetRE   = regexp.MustCompile(`^\D+?\s[0-9]+[A-Za-z]?(?:-[0-9]+[A-Za-z]?)?`)
+	pinRE      = regexp.MustCompile(`!3d(-?[0-9.]+)!4d(-?[0-9.]+)`)
+	atRE       = regexp.MustCompile(`@(-?[0-9.]+),(-?[0-9.]+)`)
+)
+
+// ParseFooterAddress reads the "where to find us" link in the page footer:
+// a Google Maps link (class "newsletter") whose text is the building
+// address, e.g. "Dalsteindreef 6002, 1112XJ Diemen". Coordinates come from
+// the link's map pin when present.
+func ParseFooterAddress(body []byte) (FooterAddress, bool) {
+	for _, m := range anchorRE.FindAllSubmatchIndex(body, -1) {
+		tag := string(body[m[0]:m[2]])
+		if !strings.Contains(tag, "newsletter") || !strings.Contains(tag, "google.") || !strings.Contains(tag, "/maps") {
+			continue
+		}
+		text := strings.Join(texts(string(body[m[2]:m[3]])), " ")
+		pc := postcodeRE.FindStringSubmatch(text)
+		if pc == nil {
+			continue
+		}
+		a := FooterAddress{PostalCode: model.NormalizePostcode(pc[1] + pc[2])}
+		if st := streetRE.FindString(text); st != "" {
+			a.Street = strings.TrimSpace(st)
+		}
+		if h := hrefRE.FindStringSubmatch(tag); h != nil {
+			href := html.UnescapeString(h[1])
+			c := pinRE.FindStringSubmatch(href)
+			if c == nil {
+				c = atRE.FindStringSubmatch(href)
+			}
+			if c != nil {
+				lat, _ := strconv.ParseFloat(c[1], 64)
+				lng, _ := strconv.ParseFloat(c[2], 64)
+				// Keep only points inside the Netherlands.
+				if lat > 50.7 && lat < 53.7 && lng > 3.2 && lng < 7.3 {
+					a.Latitude, a.Longitude = lat, lng
+				}
+			}
+		}
+		return a, true
+	}
+	return FooterAddress{}, false
+}
+
+// buildingSlug turns "Amsterdam Bullewijk" into "amsterdam-bullewijk".
+func buildingSlug(building string) string {
+	return strings.Join(strings.Fields(strings.ToLower(building)), "-")
 }
 
 // statusOf maps the book-now button text. "Check Availability" says

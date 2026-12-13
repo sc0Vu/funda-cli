@@ -184,7 +184,8 @@ This makes the user-facing search fast and keeps remote requests explicit and ca
 Besides Funda, funda-cli reads MVGM (ikwilhuren.nu), Kamernet,
 HousingAnywhere, Vesteda, Canvas and OurDomain. All are rentals except
 Funda. Canvas and OurDomain (both Greystar buildings) list room types,
-not single flats. See
+not single flats, with the building's postcode, so postcode ranges select
+whole buildings. See
 [SOURCES.md](SOURCES.md) for discovery, field coverage and limits (for
 example, Vesteda has no postcodes, so postcode watches never match it).
 
@@ -195,6 +196,7 @@ funda sync --source housinganywhere --city utrecht
 funda enrich --source vesteda --city utrecht --limit 25
 funda sync --source canvas --city amsterdam
 funda sync --source ourdomain --city amsterdam
+funda search --source ourdomain --postcode 1101-1105   # building postcodes
 ```
 
 ### MVGM

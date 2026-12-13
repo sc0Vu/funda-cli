@@ -1,0 +1,423 @@
+// Package ourdomain discovers and parses rental unit types from
+// thisisourdomain.nl, Greystar's OurDomain buildings (Amsterdam South East,
+// Diemen and Bullewijk).
+//
+// Discovery reads the /book-now page: one card per unit type with a link to
+// its page (/<building>-apartments/<slug> or /apartments-bullewijk/<slug>),
+// a base rent and an availability button ("Available Now", "Check
+// Availability", "Coming soon"). Fetch reads the unit-type page for rent,
+// service charges, size and furnishing, and takes the status from the card.
+//
+// A listing is a unit type, not a single flat: per-unit availability lives
+// in RentCafe (behind a Cloudflare challenge) and Presendoo, which are not
+// used. The site's terms limit use to personal, non-commercial purposes.
+package ourdomain
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"html"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sc0vu/funda-cli/internal/client"
+	"github.com/sc0vu/funda-cli/internal/model"
+)
+
+const (
+	// Key is the stable source name stored in every row.
+	Key = "ourdomain"
+
+	baseURL = "https://www.thisisourdomain.nl"
+	// BookNowURL lists every unit type of every building.
+	BookNowURL = baseURL + "/book-now"
+
+	// pageTTL is how long the book-now page is reused: every unit type's
+	// status comes from it.
+	pageTTL = 10 * time.Minute
+)
+
+// Source implements the listing-source interface used by internal/sources.
+type Source struct{}
+
+func (Source) Key() string          { return Key }
+func (Source) Categories() []string { return []string{"rent"} }
+
+// CityScoped is true: Sync returns one city's unit types, so the monitor
+// syncs each watch city. The book-now page is cached, so several cities in
+// one cycle cost one request.
+func (Source) CityScoped() bool { return true }
+
+func (Source) Sync(ctx context.Context, profile string, timeout time.Duration, city, category string) ([]model.ListingRef, error) {
+	return Sync(ctx, profile, timeout, city, category)
+}
+
+func (Source) Fetch(ctx context.Context, profile string, timeout time.Duration, ref model.ListingRef) (model.Listing, *model.RentalDetails, error) {
+	return Fetch(ctx, profile, timeout, ref)
+}
+
+// Sync reads the book-now page and returns one ref per unit type.
+func Sync(ctx context.Context, profile string, timeout time.Duration, city, category string) ([]model.ListingRef, error) {
+	switch category {
+	case "", "all", "rent":
+	default:
+		return nil, fmt.Errorf("ourdomain: unsupported category %q (only rent)", category)
+	}
+	c, err := client.NewClient(profile, timeout)
+	if err != nil {
+		return nil, err
+	}
+	body, err := getPage(ctx, c, BookNowURL)
+	if err != nil {
+		return nil, fmt.Errorf("ourdomain book-now: %w", err)
+	}
+	return ParseBookNow(body, city, time.Now().UTC())
+}
+
+// Fetch loads the unit-type page and the (cached) book-now page for the
+// status.
+func Fetch(ctx context.Context, profile string, timeout time.Duration, ref model.ListingRef) (model.Listing, *model.RentalDetails, error) {
+	if ref.URL == "" {
+		return model.Listing{}, nil, errors.New("ourdomain: listing has no URL")
+	}
+	c, err := client.NewClient(profile, timeout)
+	if err != nil {
+		return model.Listing{}, nil, err
+	}
+	body, err := c.Get(ctx, ref.URL, headers())
+	if err != nil {
+		return model.Listing{}, nil, err
+	}
+	var card *Card
+	if book, err := getPage(ctx, c, BookNowURL); err == nil {
+		for _, cd := range ParseCards(book) {
+			if cd.ID == ref.ID {
+				cd := cd
+				card = &cd
+				break
+			}
+		}
+	}
+	l, d := ParseDetail(body, ref, card)
+	l.FetchedAt = time.Now().UTC().Format(time.RFC3339)
+	return l, d, nil
+}
+
+func headers() http.Header {
+	h := http.Header{}
+	h.Set("accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
+	h.Set("accept-language", "en-GB,en;q=0.9,nl;q=0.8")
+	return h
+}
+
+var cache = struct {
+	sync.Mutex
+	pages map[string]cachedPage
+}{pages: map[string]cachedPage{}}
+
+type cachedPage struct {
+	body []byte
+	at   time.Time
+}
+
+func getPage(ctx context.Context, c *client.Client, u string) ([]byte, error) {
+	cache.Lock()
+	p, ok := cache.pages[u]
+	cache.Unlock()
+	if ok && time.Since(p.at) < pageTTL {
+		return p.body, nil
+	}
+	body, err := c.Get(ctx, u, headers())
+	if err != nil {
+		return nil, err
+	}
+	cache.Lock()
+	cache.pages[u] = cachedPage{body: body, at: time.Now()}
+	cache.Unlock()
+	return body, nil
+}
+
+// --- book-now page -----------------------------------------------------------
+
+// Card is one unit type on the book-now page.
+type Card struct {
+	ID, URL, Name, Building, City, Kind string
+	Price, ServiceCost                  float64
+	// Label is the availability button text, e.g. "Available Now".
+	Label string
+}
+
+var (
+	cardSplitRE = regexp.MustCompile(`role="listitem"`)
+	unitHrefRE  = regexp.MustCompile(`href="(/(?:[a-z0-9-]+-apartments|apartments-[a-z0-9-]+)/([a-z0-9-]+))"`)
+	scriptRE    = regexp.MustCompile(`(?is)<(script|style)[^>]*>.*?</(?:script|style)>`)
+	tagRE       = regexp.MustCompile(`(?s)<[^>]+>`)
+	titleTagRE  = regexp.MustCompile(`(?s)class="general__s-title"[^>]*>(.*?)<`)
+	spaceRE     = regexp.MustCompile(`\s+`)
+	numberRE    = regexp.MustCompile(`[0-9][0-9.,]*`)
+	bedsRE      = regexp.MustCompile(`(?i)\b([1-9])[ -]?bed`)
+	groupedRE   = regexp.MustCompile(`^[0-9]{1,3}([.,][0-9]{3})+$`)
+)
+
+// texts returns the visible text pieces of an HTML fragment, in order.
+func texts(fragment string) []string {
+	// A card is cut out of the page mid-tag: drop the partial tags at
+	// both ends.
+	if i := strings.IndexByte(fragment, '>'); i >= 0 && i < strings.IndexByte(fragment+"<", '<') {
+		fragment = fragment[i+1:]
+	}
+	if i := strings.LastIndexByte(fragment, '<'); i > strings.LastIndexByte(fragment, '>') {
+		fragment = fragment[:i]
+	}
+	s := scriptRE.ReplaceAllString(fragment, " ")
+	var out []string
+	for _, p := range tagRE.Split(s, -1) {
+		p = strings.TrimSpace(spaceRE.ReplaceAllString(html.UnescapeString(p), " "))
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// after returns the text following the first piece equal to label
+// (case-insensitive), or "".
+func after(ts []string, labels ...string) string {
+	for i := 0; i+1 < len(ts); i++ {
+		for _, l := range labels {
+			if strings.EqualFold(ts[i], l) {
+				return ts[i+1]
+			}
+		}
+	}
+	return ""
+}
+
+// ParseCards reads every unit-type card on the book-now page, deduplicated
+// by ID (the page repeats cards for its filters).
+func ParseCards(body []byte) []Card {
+	parts := cardSplitRE.Split(string(body), -1)
+	seen := map[string]bool{}
+	var out []Card
+	for _, p := range parts[1:] {
+		if !strings.Contains(p, "book__apartments") {
+			continue
+		}
+		m := unitHrefRE.FindStringSubmatch(p)
+		if m == nil || seen[m[2]] {
+			continue
+		}
+		seen[m[2]] = true
+		ts := texts(p)
+		c := Card{ID: m[2], URL: baseURL + m[1]}
+		if t := titleTagRE.FindStringSubmatch(p); t != nil {
+			c.Name = strings.TrimSpace(html.UnescapeString(t[1]))
+		}
+		for i, t := range ts {
+			if t == c.Name && i+1 < len(ts) {
+				c.Building = ts[i+1]
+				break
+			}
+		}
+		if len(ts) >= 2 {
+			// The filter block before the title holds kind and building.
+			for _, t := range ts[:2] {
+				if strings.Contains(strings.ToLower(t), "bed") || strings.EqualFold(t, "studio") || strings.EqualFold(t, "penthouse") {
+					c.Kind = t
+				}
+			}
+		}
+		c.City = cityOf(c.Building)
+		c.Price = parseEuro(after(ts, "Base rent from"))
+		c.ServiceCost = parseEuro(after(ts, "Service costs", "Service charges"))
+		c.Label = ts[len(ts)-1]
+		out = append(out, c)
+	}
+	return out
+}
+
+// cityOf maps a building name such as "Amsterdam South East" or "Amsterdam
+// Diemen" to the city the site groups it under.
+func cityOf(building string) string {
+	f := strings.Fields(strings.ToLower(building))
+	if len(f) == 0 {
+		return ""
+	}
+	return f[0]
+}
+
+// ParseBookNow turns the book-now page into refs, optionally limited to one
+// city. It fails when the page has no unit-type cards at all.
+func ParseBookNow(body []byte, city string, now time.Time) ([]model.ListingRef, error) {
+	cards := ParseCards(body)
+	if len(cards) == 0 {
+		return nil, errors.New("ourdomain: no unit types found on book-now page")
+	}
+	want := strings.ToLower(strings.TrimSpace(city))
+	var refs []model.ListingRef
+	for _, c := range cards {
+		if want != "" && c.City != want {
+			continue
+		}
+		refs = append(refs, model.ListingRef{
+			Source:          Key,
+			ID:              c.ID,
+			URL:             c.URL,
+			City:            c.City,
+			TransactionType: "rent",
+			FirstSeenAt:     now,
+			LastSeenAt:      now,
+		})
+	}
+	return refs, nil
+}
+
+// --- unit-type page ----------------------------------------------------------
+
+var pageTitleRE = regexp.MustCompile(`(?is)<title>(.*?)</title>`)
+
+// ParseDetail reads a unit-type page. card, if not nil, supplies the status
+// and fills in what the page lacks.
+func ParseDetail(body []byte, ref model.ListingRef, card *Card) (model.Listing, *model.RentalDetails) {
+	ts := texts(string(body))
+	l := model.Listing{
+		Source:          Key,
+		ID:              ref.ID,
+		URL:             ref.URL,
+		TransactionType: "rent",
+		City:            ref.City,
+		Price:           parseEuro(after(ts, "Base Rent From")),
+		LivingArea:      firstNumber(after(ts, "Size")),
+	}
+	name, building := "", ""
+	if m := pageTitleRE.FindSubmatch(body); m != nil {
+		// "Rent 1 Bedroom Apartment | OurDomain Amsterdam South East"
+		t := strings.TrimSpace(html.UnescapeString(string(m[1])))
+		left, right, _ := strings.Cut(t, "|")
+		name = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(left), "Rent "))
+		building = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(right), "OurDomain "))
+	}
+	var service float64
+	if s := after(ts, "Service Charges"); s != "" {
+		service = parseEuro(s)
+	}
+	if card != nil {
+		if name == "" {
+			name = card.Name
+		}
+		if building == "" {
+			building = card.Building
+		}
+		if l.Price == 0 {
+			l.Price = card.Price
+		}
+		if service == 0 {
+			service = card.ServiceCost
+		}
+		if l.City == "" {
+			l.City = card.City
+		}
+		l.Status = statusOf(card.Label)
+	}
+	l.Address = joinNonEmpty(", ", name, building)
+	l.Bedrooms = bedrooms(name)
+	if l.Bedrooms == 0 && card != nil {
+		l.Bedrooms = bedrooms(card.Kind)
+	}
+	var d *model.RentalDetails
+	if service > 0 {
+		d = &model.RentalDetails{Source: Key, ListingID: ref.ID, ServiceCost: service}
+		if f := after(ts, "Feature"); f != "" {
+			d.RawConditions = f
+		}
+	}
+	return l, d
+}
+
+// statusOf maps the book-now button text. "Check Availability" says
+// nothing about availability, so it stays unknown.
+func statusOf(label string) string {
+	switch strings.ToLower(strings.TrimSpace(label)) {
+	case "available now":
+		return "available"
+	case "coming soon":
+		return "coming_soon"
+	case "sold out", "fully booked":
+		return "rented"
+	}
+	return ""
+}
+
+func bedrooms(s string) int {
+	if m := bedsRE.FindStringSubmatch(s); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		return n
+	}
+	ls := strings.ToLower(s)
+	switch {
+	case strings.Contains(ls, "one bed"):
+		return 1
+	case strings.Contains(ls, "two bed"):
+		return 2
+	}
+	return 0
+}
+
+// parseEuro reads the first amount in "€ 1,083.88", "€3,500",
+// "€ 1090 - 1228" or "1058.95". Amounts under €100 are treated as
+// unreadable (the site has typos such as "€ 1,11.39").
+func parseEuro(s string) float64 {
+	m := numberRE.FindString(s)
+	if m == "" {
+		return 0
+	}
+	m = strings.TrimRight(m, ".,")
+	// The decimal separator is whichever of "." or "," comes last and is
+	// followed by one or two digits; the other one groups thousands.
+	intPart, frac := m, ""
+	if i := strings.LastIndexAny(m, ".,"); i >= 0 && len(m)-i-1 <= 2 {
+		intPart, frac = m[:i], m[i+1:]
+	}
+	if strings.ContainsAny(intPart, ".,") {
+		if !groupedRE.MatchString(intPart) {
+			return 0 // e.g. "1,11.39"
+		}
+		intPart = strings.NewReplacer(".", "", ",", "").Replace(intPart)
+	}
+	m = intPart
+	if frac != "" {
+		m += "." + frac
+	}
+	v, err := strconv.ParseFloat(m, 64)
+	if err != nil || v < 100 {
+		return 0
+	}
+	return v
+}
+
+func firstNumber(s string) float64 {
+	m := numberRE.FindString(s)
+	if m == "" {
+		return 0
+	}
+	v, err := strconv.ParseFloat(strings.ReplaceAll(strings.TrimRight(m, ".,"), ",", "."), 64)
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
+func joinNonEmpty(sep string, parts ...string) string {
+	var out []string
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, sep)
+}

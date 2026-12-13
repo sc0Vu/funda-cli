@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/North-web-dev/impersonate-http"
+	"github.com/andybalholm/brotli"
 	"github.com/klauspost/compress/zstd"
 	"github.com/sc0vu/funda-cli/internal/logging"
 )
@@ -90,6 +91,8 @@ func (c *Client) Get(ctx context.Context, uri string, headers http.Header) ([]by
 			}
 			defer zstdReader.Close()
 			resReader = zstdReader
+		case "br":
+			resReader = brotli.NewReader(resp.Body)
 		default:
 			return nil, fmt.Errorf("unknown content encoding: %s", contentEncoding)
 		}

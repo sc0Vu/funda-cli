@@ -44,7 +44,7 @@ All HTTP to listing sources goes through `internal/client`, which wraps
 | `internal/model` | Shared types (`Listing`, `ListingRef`, `RentalDetails`), Funda JSON response parsing, postcode parsing/matching. No internal imports. |
 | `internal/store` | SQLite access (`modernc.org/sqlite`): schema, additive migrations, search, lifecycle, notification jobs, check lock, recorded applications and remembered form values (`apply_fields`). |
 | `internal/sources` | Source registry: the `Source` interface (`Sync`, `Fetch`, categories, city-scoped or nationwide) and adapters for Funda and MVGM. Every command and the monitor look sources up here. |
-| `internal/kamernet`, `internal/housinganywhere`, `internal/vesteda` | Further rental sources (see `SOURCES.md`). |
+| `internal/kamernet`, `internal/housinganywhere`, `internal/vesteda`, `internal/canvas`, `internal/ourdomain` | Further rental sources (see `SOURCES.md`). |
 | `internal/sitemap` | Funda sitemap discovery. |
 | `internal/enrich` | Funda listing-detail fetch. |
 | `internal/mvgm` | MVGM discovery and detail parsing. |

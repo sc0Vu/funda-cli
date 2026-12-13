@@ -4,6 +4,7 @@ go 1.25.0
 
 require (
 	github.com/North-web-dev/impersonate-http v0.4.0
+	github.com/andybalholm/brotli v1.2.2
 	github.com/chromedp/cdproto v0.161.4
 	github.com/chromedp/chromedp v0.24.8
 	github.com/klauspost/compress v1.20.0
@@ -13,7 +14,6 @@ require (
 )
 
 require (
-	github.com/andybalholm/brotli v1.2.2 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/go-json-experiment/json v0.0.0-20260213210345-44df1a37e875 // indirect
 	github.com/google/uuid v1.6.0 // indirect

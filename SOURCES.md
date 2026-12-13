@@ -10,12 +10,16 @@ Run `funda sync --help` to see the list built into your binary.
 | `kamernet` | kamernet.nl | rent | Nationwide listings sitemap (~1,800 listings) | Rooms, studios, apartments |
 | `housinganywhere` | housinganywhere.com | rent | One city search page per city | Mid-term furnished; first 23 results per city only |
 | `vesteda` | vesteda.com | rent | Nationwide sitemap (~480 units) | Mid-rent landlord; no postcode |
+| `canvas` | canvas-world.com (Greystar) | rent | Sitemap, then each Dutch building page | One listing per room type, not per flat; Amsterdam (Bullewijk, Diemen) and Utrecht |
+| `ourdomain` | thisisourdomain.nl (Greystar) | rent | `/book-now` page | One listing per unit type; Amsterdam (South East, Diemen, Bullewijk); no postcode |
 
 ```sh
 funda sync    --source kamernet --category rent          # nationwide, city ignored
 funda sync    --source housinganywhere --city utrecht    # one city per sync
 funda sync    --source vesteda                           # nationwide
 funda enrich  --source vesteda --city utrecht --limit 25
+funda sync    --source canvas --city amsterdam           # buildings in one city
+funda sync    --source ourdomain --city amsterdam
 funda search  --source all --city utrecht --fetched
 ```
 
@@ -34,6 +38,18 @@ funda search  --source all --city utrecht --fetched
 | Income requirement | no | no | yes (one-earner gross monthly income) |
 | Rental details | deposit, available from, utilities in conditions | deposit, monthly service costs, available from, stay rules | service costs, available from, required income |
 
+| Field | canvas | ourdomain |
+|---|---|---|
+| Price | lowest monthly rent of the room type | "base rent from" of the unit type, excl. service charges |
+| Living area | lower bound of the size range | lower bound of the size range |
+| Bedrooms | from the room-type name (`1-bed`, `2 Bedroom`); studios 0 | from the name or card; studios 0 |
+| Postcode | the building's | no |
+| Address | building street and room-type name | unit-type name and building |
+| Coordinates | no | no |
+| Energy label | no | no |
+| Status | available (units free), rented (none free), unknown (no count) | available ("Available Now"), coming_soon, unknown ("Check Availability") |
+| Rental details | none | lowest service charge; furnishing in conditions |
+
 ## Limits
 
 - **Postcode watches never match Vesteda**, because its pages carry no
@@ -44,7 +60,22 @@ funda search  --source all --city utrecht --fetched
 - **Kamernet** hides house numbers; coordinates are the postcode centre.
 - **Vesteda** sitemap `lastmod` values are not updated per unit, so changes
   are picked up by the regular `refresh_after` refresh, not by lastmod.
+- **Canvas and OurDomain list room/unit types, not single flats.** Per-unit
+  availability lives in RentCafe (`securerc.co.uk`, behind a Cloudflare
+  challenge) and Presendoo, which are not used. A Canvas status flips to
+  `available` when the building page reports at least one free unit of
+  that type. Both are Greystar sites: Diemen and Bullewijk appear in both.
+- **Canvas** reads the building pages' embedded Next.js data. Floor plans
+  without a numeric ID are skipped, so Rotterdam Blaak and Brainpark
+  (another page template) yield nothing for now. A floor plan that leaves
+  its building page is reported as a 404, so it goes through the normal
+  `suspected_removed` and `removed` states.
+- **OurDomain** prices are typed by hand on the site; unreadable ones such
+  as `€ 1,11.39` stay unknown. "Check Availability" gives no status, so
+  those unit types never alert; only "Available Now" does.
 - Requests are sequential and follow each site's `robots.txt`; no login,
-  no search APIs, no challenge handling. Kamernet, HousingAnywhere and
-  Vesteda restrict automated access in their terms of use: running these
-  sources is your decision and responsibility. Keep `enrich_limit` low.
+  no search APIs, no challenge handling. Kamernet, HousingAnywhere,
+  Vesteda and OurDomain restrict automated access in their terms of use
+  (OurDomain: personal, non-commercial use only); Canvas's terms were not
+  reviewed. Running these sources is your decision and responsibility.
+  Keep `enrich_limit` low.

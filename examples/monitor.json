@@ -51,6 +51,16 @@
         "telegram_personal",
         "my_webhook"
       ]
+    },
+    {
+      "name": "amsterdam-rent-ourdomain",
+      "source": "ourdomain",
+      "city": "amsterdam",
+      "category": "rent",
+      "max_price": 1500,
+      "notify": [
+        "telegram_personal"
+      ]
     }
   ],
   "status_refresh": {

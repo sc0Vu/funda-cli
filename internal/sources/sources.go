@@ -12,11 +12,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sc0vu/funda-cli/internal/canvas"
 	"github.com/sc0vu/funda-cli/internal/enrich"
 	"github.com/sc0vu/funda-cli/internal/housinganywhere"
 	"github.com/sc0vu/funda-cli/internal/kamernet"
 	"github.com/sc0vu/funda-cli/internal/model"
 	"github.com/sc0vu/funda-cli/internal/mvgm"
+	"github.com/sc0vu/funda-cli/internal/ourdomain"
 	"github.com/sc0vu/funda-cli/internal/sitemap"
 	"github.com/sc0vu/funda-cli/internal/vesteda"
 )
@@ -51,6 +53,8 @@ func init() {
 	register(kamernet.Source{})
 	register(housinganywhere.Source{})
 	register(vesteda.Source{})
+	register(canvas.Source{})
+	register(ourdomain.Source{})
 }
 
 // Get returns the source for key (case-insensitive).

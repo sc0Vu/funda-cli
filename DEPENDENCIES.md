@@ -4,6 +4,7 @@ The following packages are imported directly and therefore belong in the direct 
 
 - `github.com/North-web-dev/impersonate-http` (`internal/client/client.go`)
 - `github.com/klauspost/compress` (`internal/client/client.go`, Zstandard)
+- `github.com/andybalholm/brotli` (`internal/client/client.go`, Brotli responses, e.g. canvas-world.com)
 - `github.com/mattn/go-isatty` (`internal/app/game.go`)
 - `modernc.org/sqlite` (`internal/store/sqlite.go`)
 - `sigs.k8s.io/yaml` (`internal/monitor/config.go`, YAML monitor config)

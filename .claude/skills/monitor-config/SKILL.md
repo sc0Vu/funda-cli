@@ -12,8 +12,10 @@ names. Examples: `examples/monitor.json`, `examples/monitor.yaml`.
 ## Writing watches
 
 - `source`: `funda` (rent, buy, newbuild), or rent-only `mvgm`, `kamernet`,
-  `housinganywhere`, `vesteda` (see `SOURCES.md`). Vesteda has no
-  postcodes: give Vesteda watches no `postcodes`, or they never match.
+  `housinganywhere`, `vesteda`, `canvas`, `ourdomain` (see `SOURCES.md`).
+  Vesteda and OurDomain have no postcodes: give their watches no
+  `postcodes`, or they never match. Canvas and OurDomain buildings are
+  filed under `amsterdam` (Diemen, Bullewijk, South East) or `utrecht`.
 - `city` and/or `cities`: at least one. Use the city on the listing, which
   is often a suburb, not the nearest big city. Check what exists:
   `sqlite3 "${FUNDA_DB:-funda.db}" "SELECT city, COUNT(*) FROM listing_refs GROUP BY city ORDER BY 2 DESC"`

@@ -167,6 +167,8 @@ watches:
   - {name: kn, source: kamernet, city: amsterdam, category: rent, notify: [tg]}
   - {name: ha, source: housinganywhere, city: utrecht, category: rent, notify: [tg]}
   - {name: vd, source: vesteda, city: utrecht, category: rent, notify: [tg]}
+  - {name: cv, source: canvas, city: amsterdam, category: rent, notify: [tg]}
+  - {name: od, source: ourdomain, city: amsterdam, category: rent, notify: [tg]}
 `
 	if err := os.WriteFile(p, []byte(data), 0600); err != nil {
 		t.Fatal(err)
@@ -180,6 +182,15 @@ watches:
 	}
 	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "vesteda supports rent only") {
 		t.Fatalf("expected category error, got %v", err)
+	}
+	for _, src := range []string{"canvas", "ourdomain"} {
+		bad := strings.Replace(data, "source: "+src+", city: amsterdam, category: rent", "source: "+src+", city: amsterdam, category: buy", 1)
+		if err := os.WriteFile(p, []byte(bad), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(p); err == nil || !strings.Contains(err.Error(), src+" supports rent only") {
+			t.Fatalf("%s: expected category error, got %v", src, err)
+		}
 	}
 	unknown := strings.Replace(data, "source: kamernet", "source: pararius", 1)
 	if err := os.WriteFile(p, []byte(unknown), 0600); err != nil {

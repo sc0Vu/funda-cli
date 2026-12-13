@@ -31,8 +31,9 @@ sessions.
 1. `funda sync --category rent|buy|newbuild` - discover all Funda listings of
    that category nationwide (references only: id, URL, city).
    Other rental sources (rent only): `--source kamernet` and
-   `--source vesteda` (nationwide, city ignored), `--source mvgm --city X`
-   and `--source housinganywhere --city X` (one city per sync).
+   `--source vesteda` (nationwide, city ignored), `--source mvgm --city X`,
+   `--source housinganywhere --city X`, `--source canvas --city X` and
+   `--source ourdomain --city X` (one city per sync).
 2. `funda enrich --source SOURCE --city CITY --category rent --limit 25` -
    fetch details (price, area, bedrooms, energy
    label, postcode, coordinates) for listings that have none.
@@ -50,7 +51,7 @@ funda search --postcode 1181-1189,1111-1113,1115 --category rent --json
 funda view --json <listing-id>          # one listing, plus MVGM rental conditions
 ```
 
-Flags: `--source all|funda|mvgm|kamernet|housinganywhere|vesteda`, `--city`, `--postcode`, `--category
+Flags: `--source all|funda|mvgm|kamernet|housinganywhere|vesteda|canvas|ourdomain`, `--city`, `--postcode`, `--category
 rent|buy|newbuild|all`, `--max-price`, `--min-area`, `--fetched`,
 `--unfetched`, `--removed` (only listings confirmed removed by the source;
 they are hidden otherwise), `--limit` (default 50), `--income`/`--savings` (MVGM income
@@ -93,7 +94,7 @@ providers:
   tg: {type: telegram, token_env: TELEGRAM_BOT_TOKEN, chat_id_env: TELEGRAM_CHAT_ID}
 watches:
   - name: amstelveen-rent
-    source: funda                 # or mvgm, kamernet, housinganywhere, vesteda (rent only)
+    source: funda                 # or mvgm, kamernet, housinganywhere, vesteda, canvas, ourdomain (rent only)
     cities: [amstelveen, diemen]  # at least one city
     category: rent
     postcodes: ["1181-1189", "1111-1113"]
@@ -118,7 +119,8 @@ funda check --config monitor.yaml                      # one cycle with alerts
 
 Vesteda listings have no postcode, so `--postcode` and watch `postcodes`
 never match them; filter Vesteda by city. HousingAnywhere covers only the
-first 23 results per city.
+first 23 results per city. Canvas and OurDomain listings are room/unit
+types in Greystar buildings, not single flats; OurDomain has no postcode.
 
 ## Rules for agents
 

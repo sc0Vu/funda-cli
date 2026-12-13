@@ -282,3 +282,38 @@ func TestUIAndUnknownAPI(t *testing.T) {
 		t.Fatalf("POST listings: %d", res.StatusCode)
 	}
 }
+
+// TestHostCheck rejects requests addressed to a foreign host name, as a DNS
+// rebinding page would send, and accepts loopback names.
+func TestHostCheck(t *testing.T) {
+	ts, _ := newTestServer(t)
+	try := func(host string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/sources", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res
+	}
+	for _, host := range []string{"attacker.example:8787", "attacker.example", "localhost.attacker.example:8787", "127.0.0.1.nip.io:8787"} {
+		if res := try(host); res.StatusCode != http.StatusMisdirectedRequest {
+			t.Errorf("Host %q: status %d, want 421", host, res.StatusCode)
+		}
+	}
+	for _, host := range []string{"127.0.0.1:8787", "localhost:8787", "LOCALHOST", "[::1]:8787", "127.3.2.1:8787"} {
+		if res := try(host); res.StatusCode != http.StatusOK {
+			t.Errorf("Host %q: status %d, want 200", host, res.StatusCode)
+		}
+	}
+
+	srv := Server{AllowedHosts: []string{"192.168.1.5"}}
+	if !srv.hostAllowed("192.168.1.5:8787") || srv.hostAllowed("192.168.1.6:8787") || !srv.hostAllowed("::1") {
+		t.Fatal("AllowedHosts not applied")
+	}
+}

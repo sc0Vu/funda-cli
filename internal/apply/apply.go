@@ -69,13 +69,35 @@ const (
 	Binding = "__fundaCliField"
 )
 
-// FillScript returns JavaScript that fills empty form fields. Profile
-// values go first: the first textarea gets the message, inputs are matched
-// by type, name, id, autocomplete and placeholder. Then fields saved for the
-// page's host (saved: host, then field name or id, then value) are restored,
-// including selects and radio buttons. It watches the page so a form that
-// opens later is filled too, fills a field again when the page empties it
-// (unless the user edited it), and never submits or clicks anything.
+// Field matching rules of the fill script, as case-insensitive JavaScript
+// regular expressions (also valid Go RE2, so tests can check them). Name
+// rules are tried in this order on each of a field's name, id, autocomplete,
+// placeholder and label: combined first, so "Voor- en achternaam" gets the
+// full name rather than the last name.
+const (
+	// captchaPattern marks captcha response fields, never filled.
+	captchaPattern = `captcha|recaptcha|hcaptcha|g-recaptcha|cf-turnstile`
+	// fullNamePattern marks fields for the whole name.
+	fullNamePattern  = `voor-?\s*en\s*achter|volledige\s*naam|full\s*-?name|first\s*(and|&)\s*last|^naam$|^name$`
+	firstNamePattern = `first|voornaam|given`
+	lastNamePattern  = `last|achternaam|family|surname`
+	// namePattern is the fallback for any other field about a name.
+	namePattern = `(^|[^a-z])(name|naam)([^a-z]|$)`
+)
+
+// fillWindowMS is how long the script keeps watching the page for forms that
+// appear or fields that a framework empties, in milliseconds.
+const fillWindowMS = 60000
+
+// FillScript returns JavaScript that fills empty form fields. Only visible,
+// enabled, writable fields are filled, never captcha response fields.
+// Profile values go first: the first such textarea gets the message, inputs
+// are matched by type, name, id, autocomplete, placeholder and label. Then
+// fields saved for the page's host (saved: host, then field name or id, then
+// value) are restored, including selects and radio buttons. For a minute it
+// watches the page so a form that opens later is filled too and a field the
+// page empties is filled again (unless the user edited it). It never
+// overwrites a value, submits or clicks anything.
 //
 // When the user changes a field by hand, the script reports it through
 // Binding (see ParseField); checkboxes, passwords, hidden, file and payment
@@ -96,12 +118,21 @@ func FillScript(p Profile, message string, saved map[string]map[string]string) (
 	if err != nil {
 		return "", err
 	}
-	return strings.NewReplacer("__VALUES__", string(values), "__SAVED__", string(savedJSON), "__BINDING__", Binding).Replace(fillScript), nil
+	rules, err := json.Marshal(map[string]string{
+		"captcha": captchaPattern, "full": fullNamePattern, "first": firstNamePattern,
+		"last": lastNamePattern, "name": namePattern,
+	})
+	if err != nil {
+		return "", err
+	}
+	return strings.NewReplacer("__VALUES__", string(values), "__SAVED__", string(savedJSON), "__RULES__", string(rules),
+		"__BINDING__", Binding, "__WINDOW_MS__", strconv.Itoa(fillWindowMS)).Replace(fillScript), nil
 }
 
 const fillScript = `(() => {
   const v = __VALUES__;
   const saved = (__SAVED__)[location.hostname] || {};
+  const rules = Object.fromEntries(Object.entries(__RULES__).map(([k, p]) => [k, new RegExp(p, 'i')]));
   const report = msg => { if (typeof __BINDING__ === 'function') __BINDING__(JSON.stringify(msg)); };
   // Fields the user typed in or cleared: never touched again.
   const userEdited = new WeakSet();
@@ -113,6 +144,17 @@ const fillScript = `(() => {
     el.dispatchEvent(new Event('change', { bubbles: true }));
   };
   const usable = el => !el.disabled && !el.readOnly && !userEdited.has(el);
+  // Captcha widgets keep their response in hidden textareas and inputs.
+  const captcha = el => rules.captcha.test([el.name, el.id, el.className].join(' '));
+  const ariaHidden = el => !!el.closest('[aria-hidden="true"]');
+  const visible = el => el.offsetParent !== null || el.getClientRects().length > 0;
+  // Text fields must be visible. Sites often hide native radios and
+  // selects behind styled ones, so those only skip captcha fields.
+  const eligible = el => {
+    if (captcha(el)) return false;
+    if (el.type === 'radio' || el instanceof HTMLSelectElement) return true;
+    return visible(el) && !ariaHidden(el);
+  };
   // Fills el when it is empty. Frameworks such as Vue can reset a field
   // to their own empty state after it was filled, so an emptied field that
   // the user did not edit is filled again on the next pass.
@@ -132,23 +174,40 @@ const fillScript = `(() => {
   };
   const fields = () => [...document.querySelectorAll('input, textarea, select')]
     .filter(el => el.getAttribute('role') !== 'combobox' && !skipType((el.type || '').toLowerCase()));
+  // The one textarea that gets the message: the first eligible one, picked
+  // again only if it leaves the page.
+  let messageField = null;
+  const parts = el => [el.name, el.id, el.getAttribute('autocomplete'), el.placeholder, label(el)]
+    .map(s => (s || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const nameValue = el => {
+    const ps = parts(el);
+    if (ps.some(p => rules.full.test(p))) return v.name;
+    if (ps.some(p => rules.first.test(p))) return v.first;
+    if (ps.some(p => rules.last.test(p))) return v.last;
+    if (ps.some(p => rules.name.test(p))) return v.name;
+    return '';
+  };
   const fillProfile = () => {
+    if (messageField && !messageField.isConnected) messageField = null;
     for (const el of fields()) {
-      if (el instanceof HTMLTextAreaElement) { set(el, v.message); continue; }
+      if (!eligible(el)) continue;
+      if (el instanceof HTMLTextAreaElement) {
+        if (!messageField && usable(el)) messageField = el;
+        if (el === messageField) set(el, v.message);
+        continue;
+      }
       if (el instanceof HTMLSelectElement) continue;
       const k = key(el), t = (el.type || 'text').toLowerCase();
       if (t === 'email' || /e-?mail/.test(k)) set(el, v.email);
       else if (t === 'tel' || /phone|telefoon|tel-national|mobiel|mobile/.test(k)) set(el, v.phone);
       else if (t !== 'text') continue;
-      else if (/first|voornaam|given/.test(k)) set(el, v.first);
-      else if (/last|achternaam|family|surname/.test(k)) set(el, v.last);
-      else if (/(^|[^a-z])(name|naam)([^a-z]|$)/.test(k)) set(el, v.name);
+      else set(el, nameValue(el));
     }
   };
   const fillSaved = () => {
     for (const el of fields()) {
       const k = fieldKey(el);
-      if (!k || !(k in saved) || !usable(el) || !remembered(el)) continue;
+      if (!k || !(k in saved) || !usable(el) || !remembered(el) || !eligible(el)) continue;
       const val = saved[k];
       if (el.type === 'radio') {
         const group = document.querySelectorAll('input[type=radio]');
@@ -184,10 +243,13 @@ const fillScript = `(() => {
   const start = () => {
     fill();
     describe();
-    new MutationObserver(() => { fill(); describe(); }).observe(document.documentElement, { childList: true, subtree: true });
-    // Value resets do not change the DOM tree, so also re-check for a while.
-    let passes = 0;
-    const timer = setInterval(() => { fill(); describe(); if (++passes >= 40) clearInterval(timer); }, 500);
+    // Watch for forms that open later or are shown by a class or style
+    // change, but only for a bounded time.
+    const observer = new MutationObserver(() => { fill(); describe(); });
+    observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+    // Value resets do not change the DOM tree, so also re-check meanwhile.
+    const timer = setInterval(() => { fill(); describe(); }, 500);
+    setTimeout(() => { observer.disconnect(); clearInterval(timer); }, __WINDOW_MS__);
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sc0vu/funda-cli/internal/model"
 	"github.com/sc0vu/funda-cli/internal/monitor"
 	"github.com/sc0vu/funda-cli/internal/store"
 )
@@ -97,7 +98,7 @@ type MatchRow struct {
 }
 
 // maxMatches caps GET /api/v1/watches/{name}/matches.
-const maxMatches = 1000
+var maxMatches = 1000
 
 func (srv Server) watchMatches(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -106,16 +107,19 @@ func (srv Server) watchMatches(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown watch "+r.PathValue("name"))
 		return
 	}
-	items := []MatchRow{}
-	truncated := false
+	// Collect every city's matches first and cap after sorting, so the
+	// cheapest matches are kept whatever city they are in.
+	var found []model.Listing
+	seen := map[string]bool{}
 	for _, city := range wt.Cities {
-		found, err := srv.Store.Search(ctx, wt.Query(city))
+		listings, err := srv.Store.Search(ctx, wt.Query(city))
 		if err != nil {
 			srv.internalError(w, r, err)
 			return
 		}
-		for _, l := range found {
-			if !wt.Accepts(l) {
+		for _, l := range listings {
+			key := l.Source + "\x00" + l.ID
+			if seen[key] || !wt.Accepts(l) {
 				continue
 			}
 			_, active, err := srv.Store.ActiveGeneration(ctx, l.Source, l.ID)
@@ -126,25 +130,41 @@ func (srv Server) watchMatches(w http.ResponseWriter, r *http.Request) {
 			if !active {
 				continue
 			}
-			if len(items) == maxMatches {
-				truncated = true
-				break
-			}
-			row := MatchRow{ListingRow: ListingRow{Listing: l, HasDetails: l.HasDetails}}
-			if row.Baseline, err = srv.Store.WasBaselineRef(ctx, wt.Name, l.Source, l.ID); err == nil {
-				if row.AppliedAt, err = srv.Store.AppliedAt(ctx, l.Source, l.ID); err == nil {
-					row.LastNotified, err = srv.Store.LastNotified(ctx, wt.Name, l.Source, l.ID)
-				}
-			}
-			if err != nil {
-				srv.internalError(w, r, err)
-				return
-			}
-			items = append(items, row)
+			seen[key] = true
+			found = append(found, l)
 		}
 	}
-	sort.SliceStable(items, func(i, j int) bool { return items[i].Price < items[j].Price })
-	writeJSON(w, http.StatusOK, map[string]any{"watch": wt.Name, "items": items, "truncated": truncated})
+	sort.SliceStable(found, func(i, j int) bool { return found[i].Price < found[j].Price })
+	total := len(found)
+	if len(found) > maxMatches {
+		found = found[:maxMatches]
+	}
+	items := make([]MatchRow, 0, len(found))
+	for _, l := range found {
+		row := MatchRow{ListingRow: ListingRow{Listing: l, HasDetails: l.HasDetails}}
+		var err error
+		if row.Baseline, err = srv.Store.WasBaselineRef(ctx, wt.Name, l.Source, l.ID); err == nil {
+			if row.AppliedAt, err = srv.Store.AppliedAt(ctx, l.Source, l.ID); err == nil {
+				row.LastNotified, err = srv.Store.LastNotified(ctx, wt.Name, l.Source, l.ID)
+			}
+		}
+		if err != nil {
+			srv.internalError(w, r, err)
+			return
+		}
+		items = append(items, row)
+	}
+	writeJSON(w, http.StatusOK, WatchMatches{Watch: wt.Name, Items: items, Total: total, Truncated: total > len(items)})
+}
+
+// WatchMatches is the response of GET /api/v1/watches/{name}/matches: the
+// cheapest matches first, at most 1000. Total counts all matches;
+// Truncated is set when Items holds fewer than Total.
+type WatchMatches struct {
+	Watch     string     `json:"watch"`
+	Items     []MatchRow `json:"items"`
+	Total     int        `json:"total"`
+	Truncated bool       `json:"truncated"`
 }
 
 func (srv Server) findWatch(name string) (monitor.Watch, bool) {

@@ -24,8 +24,9 @@ func TestFillScriptInChrome(t *testing.T) {
 	}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		w.Write([]byte(`<!doctype html><input id="search" name="q"><div id="slot"></div>
+		w.Write([]byte(`<!doctype html><input id="search" name="q"><textarea id="g-recaptcha-response" name="g-recaptcha-response" style="display:none"></textarea><div id="slot"></div>
 <div id="contact"><label for="msg">Wil je iets kwijt aan de makelaar?</label><textarea id="msg"></textarea>
+<label for="fn">Voor- en achternaam</label><input id="fn" type="text">
 <label for="em">E-mailadres</label><input id="em" type="text"><label for="tel">Telefoonnummer</label><input id="tel" type="text"></div>
 <script>setTimeout(() => { for (const id of ['msg', 'em', 'tel']) document.getElementById(id).value = ''; }, 200);
 setTimeout(() => { document.getElementById('slot').innerHTML = '<form>' +
@@ -76,7 +77,9 @@ setTimeout(() => { document.getElementById('slot').innerHTML = '<form>' +
 	}
 	time.Sleep(1200 * time.Millisecond) // past the reset at 200ms and a refill pass
 	got := run(`JSON.stringify([...document.querySelectorAll('input,select,textarea')].map(e => (e.name || e.id) + '=' + (e.type === 'radio' || e.type === 'checkbox' ? e.value + ':' + e.checked : e.value)))`)
-	want := `["q=","firstName=Sam","lastName=de Vries","emailAddress=sam@example.org","phone=0612345678","income=4500","employment=permanent","persons=1:false","persons=2:true","agree=on:false","household=","body=Hello","msg=Hello","em=sam@example.org","tel=0612345678"]`
+	// Only the first visible textarea gets the message; the hidden captcha
+	// textarea and the later one stay empty.
+	want := `["q=","g-recaptcha-response=","firstName=Sam","lastName=de Vries","emailAddress=sam@example.org","phone=0612345678","income=4500","employment=permanent","persons=1:false","persons=2:true","agree=on:false","household=","body=","msg=Hello","fn=Sam de Vries","em=sam@example.org","tel=0612345678"]`
 	if got != want {
 		t.Fatalf("filled form:\n got %s\nwant %s", got, want)
 	}

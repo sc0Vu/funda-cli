@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -146,5 +147,45 @@ func TestParseFormReport(t *testing.T) {
 		if _, _, ok := ParseFormReport(bad); ok {
 			t.Errorf("ParseFormReport(%.40q) accepted", bad)
 		}
+	}
+}
+
+// TestNameRules checks the fill script's name rules in the order the script
+// applies them: combined name fields get the full name, not the last name.
+func TestNameRules(t *testing.T) {
+	compile := func(p string) *regexp.Regexp { return regexp.MustCompile("(?i)" + p) }
+	full, first, last, name := compile(fullNamePattern), compile(firstNamePattern), compile(lastNamePattern), compile(namePattern)
+	classify := func(text string) string {
+		switch {
+		case full.MatchString(text):
+			return "full"
+		case first.MatchString(text):
+			return "first"
+		case last.MatchString(text):
+			return "last"
+		case name.MatchString(text):
+			return "full"
+		}
+		return ""
+	}
+	for text, want := range map[string]string{
+		"Voor- en achternaam": "full", "Voor en achternaam": "full", "Volledige naam": "full", "Naam": "full",
+		"Full name": "full", "fullName": "full", "First and last name": "full", "Name": "full", "name": "full",
+		"Voornaam": "first", "First name": "first", "firstName": "first", "given-name": "first",
+		"Achternaam": "last", "Last name": "last", "Surname": "last", "family-name": "last",
+		"Your name": "full", "E-mailadres": "", "Telefoonnummer": "",
+	} {
+		if got := classify(text); got != want {
+			t.Errorf("%q: got %q, want %q", text, got, want)
+		}
+	}
+	captcha := compile(captchaPattern)
+	for _, s := range []string{"g-recaptcha-response", "h-captcha-response", "cf-turnstile-response", "captcha"} {
+		if !captcha.MatchString(s) {
+			t.Errorf("%q not treated as captcha", s)
+		}
+	}
+	if captcha.MatchString("message") {
+		t.Error("message treated as captcha")
 	}
 }

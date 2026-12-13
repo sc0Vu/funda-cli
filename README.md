@@ -235,8 +235,12 @@ separately: SQLite and the check lock handle both at once.
 
 The server is for personal use: it has **no authentication**, so it listens
 on localhost by default and logs a warning if `--addr` is not a loopback
-address. It never returns notification credentials or provider settings,
-and URLs in stored send errors are replaced with `<url>`.
+address. It only answers requests whose `Host` header is a loopback name
+(`localhost`, `127.0.0.1`, `[::1]`) or the host of a non-loopback `--addr`
+(for `0.0.0.0` or an empty host: this machine's addresses and host name);
+others get `421 Misdirected Request`, which blocks DNS rebinding pages from
+reading your data. It never returns notification credentials or provider
+settings, and URLs in stored send errors are replaced with `<url>`.
 
 | Endpoint | Returns |
 |---|---|
@@ -245,11 +249,12 @@ and URLs in stored send errors are replaced with `<url>`.
 | `GET /api/v1/sources` | Registered sources with their categories. |
 | `GET /api/v1/cities` | Cities with their number of known listings. |
 | `GET /api/v1/watches` | `{"configured", "config_path", "watches": [...]}`: each watch's filters, providers (name and type only), whether it is initialized, and alert counts by status. |
-| `GET /api/v1/watches/{name}/matches` | Active listings that pass the watch's filters now, with `baseline`, `applied_at` and `last_notified_at` (at most 1000, `truncated` says if more). |
+| `GET /api/v1/watches/{name}/matches` | Active listings that pass the watch's filters now, with `baseline`, `applied_at` and `last_notified_at`, cheapest first: `{"watch", "items", "total", "truncated"}`. At most the 1000 cheapest across all the watch's cities are returned; `total` counts all matches and `truncated` says if more exist. |
 | `GET /api/v1/notifications` | Alert history, newest first: `watch`, `provider`, `event_type` (`new_match`, `reopened`, `price_drop`), `status`, `attempts`, `last_error` and the listing. Query parameters: `watch`, `status` (`pending`, `sending`, `sent`, `failed`), `limit`, `offset`. |
 | `GET /api/v1/monitor` | Config, check lock, last heartbeat (`FUNDA_HEALTH_FILE`), and with `--watch` the loop's last and next check. |
 
-Errors are JSON `{"error": "..."}` with status 400 (bad filter) or 404.
+Errors are JSON `{"error": "..."}` with status 400 (bad filter), 404 or 421
+(unexpected `Host`).
 
 ```bash
 curl -s 'http://127.0.0.1:8787/api/v1/listings?city=utrecht&category=rent&max_price=1800&details=fetched' | jq '.items[].address'
@@ -354,8 +359,8 @@ and leaves the check lock to expire (see
 [LISTING_LIFECYCLE.md](LISTING_LIFECYCLE.md)). Do not run concurrent checks against the same database. The first
 successful check establishes a baseline when `notify_existing` is false. Each
 watch can name multiple providers, and delivery status is stored per
-watch/property/provider. Supported providers: Telegram and HTTPS JSON webhook.
-SMTP/email is planned, not yet implemented. A check refreshes up to
+watch/property/provider. Supported providers: Telegram, HTTPS JSON webhook
+and SMTP email (see [EMAIL_MONITORING.md](EMAIL_MONITORING.md)). A check refreshes up to
 `enrich_limit` missing/stale properties per watch city, so a large initial backfill
 may require several checks. A watch can cover several
 cities with `"cities": ["amstelveen", "diemen"]` (combined with `city` if both
@@ -451,10 +456,16 @@ funda apply fields --clear [--host www.funda.nl]
 straight at the contact form (`makelaar-contact/?listingId=...`), on other
 sources at the listing page, where you open the contact form yourself. If
 the listing's details are missing or older than this feature, `apply`
-fetches them first. The window fills empty form fields, matched by field
-type, name, id and label, and fills them again if the page clears them
-while loading (fields you edited yourself are left alone): your message in the text box, and name, email and phone by field
-type and name. It never submits or clicks anything: check the form, complete
+fetches them first. The window fills empty, visible form fields, matched by
+field type, name, id and label: your message in the first visible text box
+only, and name, email and phone by field type and name. Combined name fields
+("Voor- en achternaam", "Volledige naam", "Full name") get your full name;
+"Voornaam" and "Achternaam" get the first and last part. Hidden fields and
+captcha fields (reCAPTCHA, hCaptcha, Turnstile) are never touched. For a
+minute after the page opens it fills forms that appear later, and fills a
+field again if the page clears it while loading; it never overwrites a
+value, and fields you edited yourself are left alone. It never submits or
+clicks anything: check the form, complete
 any check the site shows, and send it yourself. Then answer `y` at the prompt
 to record the application. Watches do not alert again on listings you
 applied to. If a field is not filled, run

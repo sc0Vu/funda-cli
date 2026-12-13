@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -44,6 +45,9 @@ type Server struct {
 	HeartbeatFile string
 	// Monitor reports the in-process watch loop; nil without serve --watch.
 	Monitor func() MonitorRun
+	// AllowedHosts are extra Host header names (without port) accepted
+	// besides loopback names, e.g. the host of a non-loopback --addr.
+	AllowedHosts []string
 }
 
 // Handler returns the HTTP handler for the API (under /api/v1/) and the UI
@@ -75,7 +79,8 @@ func (srv Server) Handler() http.Handler {
 	return srv.middleware(mux)
 }
 
-// middleware logs each request and turns panics into 500 responses.
+// middleware logs each request, rejects unexpected Host headers and turns
+// panics into 500 responses.
 func (srv Server) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
@@ -88,12 +93,44 @@ func (srv Server) middleware(next http.Handler) http.Handler {
 			}
 			log.Debug("api request", "method", r.Method, "path", r.URL.Path, "status", rec.status, "duration", time.Since(started).Round(time.Millisecond).String())
 		}()
+		// A DNS rebinding page reaches us under its own host name: only
+		// answer requests addressed to a loopback name or a configured host.
+		if !srv.hostAllowed(r.Host) {
+			writeError(rec, http.StatusMisdirectedRequest, "unexpected Host header; open the UI via 127.0.0.1 or localhost")
+			return
+		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		// Listing text comes from scraped sites: allow only our own scripts,
 		// plus OpenStreetMap tiles for the map.
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
 		next.ServeHTTP(rec, r)
 	})
+}
+
+// hostAllowed reports whether a request Host header (with optional port)
+// names a loopback host or one of srv.AllowedHosts.
+func (srv Server) hostAllowed(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]"))
+	if host == "" {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	for _, a := range srv.AllowedHosts {
+		a = strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(a, "["), "]"))
+		if a != "" && a == host {
+			return true
+		}
+	}
+	return false
 }
 
 type statusRecorder struct {

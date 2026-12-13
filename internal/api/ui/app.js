@@ -100,8 +100,11 @@ function setListHash(params) {
   location.hash = "#/" + (params.toString() ? "?" + params : "");
 }
 
-// routeGen changes on every navigation so timers of an old page stop.
+// routeGen changes on every navigation so timers of an old page stop. Every
+// render function gets the gen it started under and returns without touching
+// the page after an await if the route changed meanwhile (stale).
 let routeGen = 0;
+const stale = (gen) => gen !== routeGen;
 
 async function route() {
   clearMap();
@@ -112,12 +115,12 @@ async function route() {
   const section = listing ? "listings" : (path.match(/^\/(watches|notifications|monitor)/) || [, "listings"])[1];
   for (const a of document.querySelectorAll("nav.main a")) a.setAttribute("aria-current", a.dataset.section === section ? "page" : "false");
   try {
-    if (listing) await renderDetail(decodeURIComponent(listing[1]), decodeURIComponent(listing[2]));
-    else if (watch) await renderWatch(decodeURIComponent(watch[1]));
-    else if (path === "/watches") await renderWatches();
-    else if (path === "/notifications") await renderNotifications(params);
+    if (listing) await renderDetail(gen, decodeURIComponent(listing[1]), decodeURIComponent(listing[2]));
+    else if (watch) await renderWatch(gen, decodeURIComponent(watch[1]));
+    else if (path === "/watches") await renderWatches(gen);
+    else if (path === "/notifications") await renderNotifications(gen, params);
     else if (path === "/monitor") await renderMonitor(gen);
-    else await renderList(params);
+    else await renderList(gen, params);
   } catch (err) {
     if (gen === routeGen) app.replaceChildren(h("div", { class: "error" }, err.message));
   }
@@ -147,9 +150,10 @@ function countBadges(counts) {
   return keys.map((k) => [badge(counts[k] + " " + k, kinds[k]), " "]);
 }
 
-async function renderWatches() {
+async function renderWatches(gen) {
   app.replaceChildren(h("div", { class: "empty" }, "Loading…"));
   const list = await api("watches");
+  if (stale(gen)) return;
   if (!list.configured) return app.replaceChildren(notConfigured());
   if (!list.watches.length) return app.replaceChildren(h("div", { class: "empty" }, "The config at ", h("code", {}, list.config_path), " has no watches."));
   app.replaceChildren(
@@ -163,9 +167,10 @@ async function renderWatches() {
         h("a", { href: "#/notifications?watch=" + encodeURIComponent(w.name) }, "Alerts →"))))));
 }
 
-async function renderWatch(name) {
+async function renderWatch(gen, name) {
   app.replaceChildren(h("div", { class: "empty" }, "Loading…"));
   const [list, matches] = await Promise.all([api("watches"), api("watches/" + encodeURIComponent(name) + "/matches")]);
+  if (stale(gen)) return;
   const w = list.watches.find((x) => x.name === name);
   const head = h("div", { class: "card" },
     h("p", {}, h("a", { href: "#/watches" }, "← All watches")),
@@ -182,7 +187,7 @@ async function renderWatch(name) {
   ]);
   const mapEl = h("div", { class: "map small" });
   app.replaceChildren(head,
-    h("p", { class: "muted" }, matches.items.length + " match(es)" + (matches.truncated ? ", showing the first " + matches.items.length : "")),
+    h("p", { class: "muted" }, (matches.total ?? matches.items.length) + " match(es)" + (matches.truncated ? ", showing the cheapest " + matches.items.length : "")),
     table, h("div", { class: "card" }, h("h3", {}, "Map"), mapEl));
   drawMap(mapEl, matches.items);
 }
@@ -195,11 +200,12 @@ function eventLabel(j) {
   return j.event_type.replace("_", " ");
 }
 
-async function renderNotifications(params) {
+async function renderNotifications(gen, params) {
   app.replaceChildren(h("div", { class: "empty" }, "Loading…"));
   const query = new URLSearchParams();
   for (const k of ["watch", "status", "limit", "offset"]) if (params.get(k)) query.set(k, params.get(k));
   const [list, page] = await Promise.all([api("watches"), api("notifications?" + query)]);
+  if (stale(gen)) return;
   const setParams = (next) => {
     for (const [k, v] of [...next]) if (!v) next.delete(k);
     location.hash = "#/notifications" + (next.toString() ? "?" + next : "");
@@ -235,9 +241,29 @@ async function renderNotifications(params) {
       h("button", { disabled: page.next_offset === null, onclick: page.next_offset !== null ? goto(page.next_offset) : undefined }, "Older →")));
 }
 
+// renderMonitor shows the monitor state and refreshes it every 10 seconds
+// while the same monitor page stays open, also after a failed fetch.
 async function renderMonitor(gen) {
+  try {
+    await drawMonitor(gen);
+  } catch (err) {
+    if (stale(gen)) return;
+    const note = document.getElementById("monitor-refresh");
+    const text = "Last refresh failed (" + err.message + "), retrying in 10 seconds.";
+    if (note) {
+      note.textContent = text;
+      note.className = "err";
+    } else {
+      app.replaceChildren(h("div", { class: "error" }, text));
+    }
+  } finally {
+    if (!stale(gen)) setTimeout(() => { if (!stale(gen)) renderMonitor(gen); }, 10000);
+  }
+}
+
+async function drawMonitor(gen) {
   const st = await api("monitor");
-  if (gen !== routeGen) return;
+  if (stale(gen)) return;
   const cards = [];
   cards.push(h("div", { class: "card" }, h("h3", {}, "Monitor"),
     !st.configured && notConfigured(),
@@ -266,12 +292,15 @@ async function renderMonitor(gen) {
       h("p", { class: "muted" }, "This server does not run the monitor. Start it with ", h("code", {}, "funda serve --watch"),
         ", or run ", h("code", {}, "funda watch"), " separately; the check lock above shows when it is working.")));
   }
-  app.replaceChildren(h("div", { class: "grid" }, cards), h("p", { class: "muted" }, "Refreshes every 10 seconds."));
-  setTimeout(() => { if (gen === routeGen) renderMonitor(gen).catch(() => {}); }, 10000);
+  app.replaceChildren(h("div", { class: "grid" }, cards), h("p", { class: "muted", id: "monitor-refresh" }, "Refreshes every 10 seconds."));
 }
 
-async function renderList(params) {
-  if (!sourcesCache) [sourcesCache, citiesCache] = await Promise.all([api("sources"), api("cities")]);
+async function renderList(gen, params) {
+  if (!sourcesCache) {
+    const [sources, cities] = await Promise.all([api("sources"), api("cities")]);
+    [sourcesCache, citiesCache] = [sources, cities];
+    if (stale(gen)) return;
+  }
   const total = citiesCache.reduce((n, c) => n + c.listings, 0);
   summary.textContent = total + " listings in " + citiesCache.length + " cities";
 
@@ -282,6 +311,7 @@ async function renderList(params) {
   app.replaceChildren(h("div", { class: "layout" }, filterForm(params), results));
 
   const page = await api("listings?" + query);
+  if (stale(gen)) return;
   const offset = page.offset;
   const switchView = (v) => () => { params.set("view", v); setListHash(params); };
   const toolbar = h("div", { class: "toolbar" },
@@ -362,9 +392,10 @@ function listTable(items, extra = []) {
     h("tbody", {}, rows));
 }
 
-async function renderDetail(source, id) {
+async function renderDetail(gen, source, id) {
   app.replaceChildren(h("div", { class: "empty" }, "Loading…"));
   const l = await api("listings/" + encodeURIComponent(source) + "/" + encodeURIComponent(id));
+  if (stale(gen)) return;
   const facts = [
     ["Source", l.source], ["ID", l.id], ["Type", l.transaction_type], ["City", l.city],
     ["Postcode", fmtPostcode(l.postal_code)], ["Living area", fmtArea(l.living_area)],

@@ -213,3 +213,45 @@ func TestMonitorStatus(t *testing.T) {
 		t.Fatalf("in process: %+v", st.InProcess)
 	}
 }
+
+// TestWatchMatchesCapsAfterSort checks that the match cap keeps the cheapest
+// matches across all cities, not the first city's.
+func TestWatchMatchesCapsAfterSort(t *testing.T) {
+	_, s := newTestServer(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	r := model.ListingRef{Source: "funda", ID: "8", URL: "https://example.org/8", City: "amsterdam", TransactionType: "rent", FirstSeenAt: now, LastSeenAt: now}
+	if err := s.UpsertRefs(ctx, []model.ListingRef{r}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertListing(ctx, model.Listing{Source: "funda", ID: "8", URL: r.URL, City: "amsterdam", TransactionType: "rent", Price: 900, LivingArea: 40, FetchedAt: now.Format(time.RFC3339)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordFetchSuccess(ctx, "funda", "8", "available", func(string) time.Duration { return time.Hour }); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(t.TempDir(), "monitor.yaml")
+	cfg := "watches:\n  - {name: both, source: funda, cities: [utrecht, amsterdam], category: rent}\n"
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := monitor.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(Server{Store: s, Config: &c, ConfigPath: cfgPath}.Handler())
+	t.Cleanup(ts.Close)
+
+	var out WatchMatches
+	get(t, ts, "/api/v1/watches/both/matches", http.StatusOK, &out)
+	if len(out.Items) != 2 || out.Total != 2 || out.Truncated || out.Items[0].ID != "8" || out.Items[1].ID != "1" {
+		t.Fatalf("uncapped matches: %+v", out)
+	}
+
+	defer func(n int) { maxMatches = n }(maxMatches)
+	maxMatches = 1
+	get(t, ts, "/api/v1/watches/both/matches", http.StatusOK, &out)
+	if len(out.Items) != 1 || out.Items[0].ID != "8" || out.Total != 2 || !out.Truncated {
+		t.Fatalf("capped matches should keep the cheapest across cities: %+v", out)
+	}
+}

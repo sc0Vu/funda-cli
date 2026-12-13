@@ -59,9 +59,10 @@ func runServe(ctx context.Context, s *store.Store, args []string) error {
 	}
 	if !isLoopback(ln.Addr()) {
 		log.Warn("serving on a non-loopback address without authentication: anyone who can reach it can read your listings", "addr", ln.Addr().String())
+		srv.AllowedHosts = allowedHosts(*addr)
 	}
 
-	var wg sync.WaitGroup
+	var loop func(context.Context)
 	if *watch {
 		if err := s.InitNotifications(); err != nil {
 			ln.Close()
@@ -69,14 +70,28 @@ func runServe(ctx context.Context, s *store.Store, args []string) error {
 		}
 		rec := &monitorRecorder{run: api.MonitorRun{Interval: c.Interval, Notify: !*noNotify}}
 		srv.Monitor = rec.snapshot
+		loop = func(ctx context.Context) { _ = watchLoop(ctx, s, c, *path, *noNotify, rec) }
+	}
+	return serveWithWatch(ctx, srv, ln, loop, func(url string) { fmt.Printf("serving funda on %s (Ctrl-C to stop)\n", url) })
+}
+
+// serveWithWatch runs srv on ln like serve and, when loop is not nil, runs
+// loop alongside it. loop gets a context that ends with ctx or when the
+// server stops on an error, and serveWithWatch waits for loop to return so
+// a running check can release the check lock.
+func serveWithWatch(ctx context.Context, srv api.Server, ln net.Listener, loop func(context.Context), started func(url string)) error {
+	loopCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var wg sync.WaitGroup
+	if loop != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_ = watchLoop(ctx, s, c, *path, *noNotify, rec)
+			loop(loopCtx)
 		}()
 	}
-	err = serve(ctx, srv, ln, func(url string) { fmt.Printf("serving funda on %s (Ctrl-C to stop)\n", url) })
-	// Let a running check finish cancelling so it releases the check lock.
+	err := serve(ctx, srv, ln, started)
+	cancel()
 	wg.Wait()
 	return err
 }
@@ -106,6 +121,32 @@ func serve(ctx context.Context, srv api.Server, ln net.Listener, started func(ur
 		defer cancel()
 		return server.Shutdown(shutdownCtx)
 	}
+}
+
+// allowedHosts lists the Host header names to accept besides loopback names
+// when serving on a non-loopback --addr: its host, or for an unspecified
+// host (":8787", "0.0.0.0:8787") this machine's interface addresses and
+// host name.
+func allowedHosts(addr string) []string {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	if ip := net.ParseIP(host); host != "" && (ip == nil || !ip.IsUnspecified()) {
+		return []string{host}
+	}
+	var out []string
+	if name, err := os.Hostname(); err == nil && name != "" {
+		out = append(out, name)
+	}
+	if addrs, err := net.InterfaceAddrs(); err == nil {
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok {
+				out = append(out, n.IP.String())
+			}
+		}
+	}
+	return out
 }
 
 func isLoopback(a net.Addr) bool {

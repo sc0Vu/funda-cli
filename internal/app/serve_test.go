@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -177,5 +178,57 @@ func TestServeFlags(t *testing.T) {
 	}
 	if err := runServe(ctx, s, []string{"--config", bad}); err == nil || !strings.Contains(err.Error(), "bad.yaml") {
 		t.Errorf("invalid config: %v", err)
+	}
+}
+
+// failingListener fails Accept at once, so http.Server.Serve returns an
+// error other than http.ErrServerClosed.
+type failingListener struct{ net.Listener }
+
+func (failingListener) Accept() (net.Conn, error) { return nil, errors.New("accept failed") }
+
+// TestServeWithWatchStopsLoopOnServeError checks that a server error stops
+// the watch loop instead of waiting on it forever.
+func TestServeWithWatchStopsLoopOnServeError(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	loopDone := make(chan struct{})
+	loop := func(ctx context.Context) {
+		<-ctx.Done()
+		close(loopDone)
+	}
+	done := make(chan error, 1)
+	go func() { done <- serveWithWatch(context.Background(), api.Server{}, failingListener{ln}, loop, nil) }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "accept failed") {
+			t.Fatalf("serveWithWatch returned %v, want the accept error", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("serveWithWatch hung after the server failed")
+	}
+	select {
+	case <-loopDone:
+	default:
+		t.Fatal("watch loop still running after serveWithWatch returned")
+	}
+}
+
+func TestAllowedHosts(t *testing.T) {
+	if got := allowedHosts("192.168.1.5:8787"); !reflect.DeepEqual(got, []string{"192.168.1.5"}) {
+		t.Fatalf("allowedHosts(specific) = %v", got)
+	}
+	if got := allowedHosts("myhost.lan:8787"); !reflect.DeepEqual(got, []string{"myhost.lan"}) {
+		t.Fatalf("allowedHosts(name) = %v", got)
+	}
+	for _, addr := range []string{":8787", "0.0.0.0:8787"} {
+		for _, h := range allowedHosts(addr) {
+			if h == "" || h == "0.0.0.0" {
+				t.Fatalf("allowedHosts(%q) contains %q", addr, h)
+			}
+		}
 	}
 }

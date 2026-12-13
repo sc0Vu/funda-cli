@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,8 +19,25 @@ type Store struct {
 	db *sql.DB
 }
 
+// tsLayout is a fixed-width UTC timestamp, so stored times compare
+// correctly as strings (RFC3339Nano drops trailing zeros).
+const tsLayout = "2006-01-02T15:04:05.000000000Z"
+
+func ts(t time.Time) string { return t.UTC().Format(tsLayout) }
+
+// dsn adds per-connection pragmas: a busy timeout, so a second process
+// (cron check next to serve --watch) waits instead of failing with
+// SQLITE_BUSY, and foreign keys on every pooled connection.
+func dsn(path string) string {
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	return path + sep + "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+}
+
 func Open(path string) (*Store, error) {
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", dsn(path))
 	if err != nil {
 		return nil, err
 	}
@@ -605,17 +623,36 @@ WHERE ` + strings.Join(where, " AND ") + ` ORDER BY r.last_seen_at DESC LIMIT ?`
 	return out, rows.Err()
 }
 
-// RefreshCandidates returns missing or stale detail records for the specified watch.
+// RefreshCandidates returns missing or stale detail records for the
+// specified watch. Never-fetched references and due rechecks share the
+// limit: each gets at least half, and either may use what the other leaves,
+// so a city with many active listings still fetches its new ones.
 func (s *Store) RefreshCandidates(ctx context.Context, source, city, category string, olderThan time.Time, limit int) ([]model.ListingRef, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT r.source,r.id,r.url,r.city,r.transaction_type,r.lastmod,r.first_seen_at,r.last_seen_at
+	now := time.Now().UTC().Format(time.RFC3339)
+	cutoff := olderThan.UTC().Format(time.RFC3339)
+	const cols = `SELECT r.source,r.id,r.url,r.city,r.transaction_type,r.lastmod,r.first_seen_at,r.last_seen_at
  FROM listing_refs r LEFT JOIN listings l ON l.source=r.source AND l.id=r.id
  LEFT JOIN listing_lifecycle lc ON lc.source=r.source AND lc.listing_id=r.id
- WHERE r.source=? AND LOWER(r.city)=LOWER(?) AND r.transaction_type=?
- AND ( (lc.next_check_at IS NULL OR lc.next_check_at<=?) AND (l.id IS NULL OR l.fetched_at<? OR (r.lastmod IS NOT NULL AND r.lastmod != '' AND COALESCE(l.enriched_lastmod, '') != r.lastmod)) OR (lc.next_check_at IS NOT NULL AND lc.next_check_at<=?) )
- ORDER BY CASE WHEN lc.next_check_at IS NOT NULL AND lc.next_check_at<=? THEN 0 WHEN l.id IS NULL THEN 1 WHEN (r.lastmod IS NOT NULL AND r.lastmod != '' AND COALESCE(l.enriched_lastmod, '') != r.lastmod) THEN 2 ELSE 3 END, COALESCE(lc.next_check_at,r.first_seen_at) ASC LIMIT ?`, source, city, category, time.Now().UTC().Format(time.RFC3339), olderThan.Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339), limit)
+ WHERE r.source=? AND LOWER(r.city)=LOWER(?) AND r.transaction_type=? AND (lc.next_check_at IS NULL OR lc.next_check_at<=?)`
+	fresh, err := s.refs(ctx, cols+` AND l.id IS NULL ORDER BY r.first_seen_at ASC, r.id ASC LIMIT ?`, source, city, category, now, limit)
+	if err != nil {
+		return nil, err
+	}
+	stale, err := s.refs(ctx, cols+` AND l.id IS NOT NULL AND (lc.next_check_at IS NOT NULL OR l.fetched_at<? OR (r.lastmod IS NOT NULL AND r.lastmod != '' AND COALESCE(l.enriched_lastmod, '') != r.lastmod))
+ ORDER BY CASE WHEN lc.next_check_at IS NOT NULL THEN 0 WHEN (r.lastmod IS NOT NULL AND r.lastmod != '' AND COALESCE(l.enriched_lastmod, '') != r.lastmod) THEN 1 ELSE 2 END, COALESCE(lc.next_check_at,l.fetched_at) ASC, r.id ASC LIMIT ?`, source, city, category, now, cutoff, limit)
+	if err != nil {
+		return nil, err
+	}
+	nFresh := min(len(fresh), max(limit/2, limit-len(stale)))
+	nStale := min(len(stale), limit-nFresh)
+	return append(fresh[:nFresh], stale[:nStale]...), nil
+}
+
+func (s *Store) refs(ctx context.Context, query string, args ...any) ([]model.ListingRef, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -720,10 +757,14 @@ func (s *Store) RecordFetchFailure(ctx context.Context, source, id string, code 
 		}
 	}
 	if code != 404 && code != 410 {
-		// Access failures cannot confirm availability. Preserve the listing
-		// details, but block new alerts until a successful verification.
-		status = "unknown"
-		misses = 0
+		// Access failures (403, 429, 5xx, timeouts) say nothing about the
+		// listing. An active listing becomes unknown, which blocks alerts
+		// until a successful fetch; any other status is kept, so a removed
+		// listing stays hidden, a pending removal can still be confirmed by
+		// the next 404, and a later reactivation still counts as reopened.
+		if old == "active" {
+			status = "unknown"
+		}
 	}
 	removed := any(nil)
 	if status == "removed" {
@@ -741,7 +782,7 @@ func classifyAvailability(raw string) string {
 	switch v {
 	case "available", "beschikbaar", "te huur", "te koop":
 		return "active"
-	case "under_offer", "onder bod", "under_option", "verhuurd onder voorbehoud", "rented_subject_to_conditions", "sold_subject_to_conditions", "verkocht onder voorbehoud":
+	case "under_offer", "onder bod", "onder optie", "under option", "under_option", "verhuurd onder voorbehoud", "rented_subject_to_conditions", "sold_subject_to_conditions", "verkocht onder voorbehoud":
 		return "under_option"
 	case "rented", "verhuurd", "sold", "verkocht", "unavailable", "niet beschikbaar":
 		return "unavailable"
@@ -823,7 +864,7 @@ func (s *Store) BaselineEvent(ctx context.Context, watch, source, id, provider s
 func (s *Store) AcquireCheckLock(ctx context.Context, owner string, lease time.Duration) (bool, error) {
 	now := time.Now().UTC()
 	until := now.Add(lease)
-	res, err := s.db.ExecContext(ctx, `INSERT INTO monitor_check_lock(id,owner,expires_at) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET owner=excluded.owner,expires_at=excluded.expires_at WHERE expires_at<?`, owner, until.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
+	res, err := s.db.ExecContext(ctx, `INSERT INTO monitor_check_lock(id,owner,expires_at) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET owner=excluded.owner,expires_at=excluded.expires_at WHERE expires_at<?`, owner, ts(until), ts(now))
 	if err != nil {
 		return false, err
 	}
@@ -946,8 +987,8 @@ func (s *Store) QueueJob(ctx context.Context, watch, source, id, provider string
 	return err
 }
 func (s *Store) ClaimJob(ctx context.Context, watch, source, id, provider string, gen int, eventType, eventKey string) (bool, error) {
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	res, err := s.db.ExecContext(ctx, `UPDATE notification_jobs SET status='sending',claimed_until=? WHERE watch_name=? AND source=? AND listing_id=? AND provider=? AND generation=? AND event_type=? AND event_key=? AND attempts<5 AND ((status IN ('pending','failed') AND (next_attempt_at IS NULL OR next_attempt_at<=?)) OR (status='sending' AND claimed_until<?))`, time.Now().UTC().Add(3*time.Minute).Format(time.RFC3339Nano), watch, source, id, provider, gen, eventType, eventKey, now, now)
+	now := ts(time.Now())
+	res, err := s.db.ExecContext(ctx, `UPDATE notification_jobs SET status='sending',claimed_until=? WHERE watch_name=? AND source=? AND listing_id=? AND provider=? AND generation=? AND event_type=? AND event_key=? AND attempts<5 AND ((status IN ('pending','failed') AND (next_attempt_at IS NULL OR next_attempt_at<=?)) OR (status='sending' AND claimed_until<?))`, ts(time.Now().Add(3*time.Minute)), watch, source, id, provider, gen, eventType, eventKey, now, now)
 	if err != nil {
 		return false, err
 	}
@@ -966,15 +1007,17 @@ func (s *Store) CompleteJob(ctx context.Context, watch, source, id, provider str
 			return err
 		}
 		delay := time.Minute * time.Duration(1<<min(attempts, 6))
-		next = time.Now().UTC().Add(delay).Format(time.RFC3339Nano)
+		next = ts(time.Now().Add(delay))
 	}
 	_, err := s.db.ExecContext(ctx, `UPDATE notification_jobs SET status=?,attempts=attempts+1,last_error=?,next_attempt_at=?,claimed_until=NULL,sent_at=CASE WHEN ?='sent' THEN CURRENT_TIMESTAMP ELSE sent_at END WHERE watch_name=? AND source=? AND listing_id=? AND provider=? AND generation=? AND event_type=? AND event_key=?`, status, msg, next, status, watch, source, id, provider, gen, eventType, eventKey)
 	return err
 }
 
 // CurrentPriceEvent records the most recent confirmed active price and returns
-// a stable key for a newly observed price drop. Price changes are persisted
-// even if the listing does not currently match a watch.
+// a key for a newly observed price drop, "<from>-to-<to>@<unix seconds>".
+// The time makes a repeated drop (1000 to 900, back to 1000, to 900 again)
+// a new event that alerts again. Price changes are persisted even if the
+// listing does not currently match a watch.
 func (s *Store) CurrentPriceEvent(ctx context.Context, source, id string, price float64) (string, error) {
 	if price <= 0 {
 		return "", nil
@@ -988,17 +1031,41 @@ func (s *Store) CurrentPriceEvent(ctx context.Context, source, id string, price 
 		return "", err
 	}
 	if previous.Valid && price < previous.Float64 {
-		return fmt.Sprintf("%.2f-to-%.2f", previous.Float64, price), nil
+		return fmt.Sprintf("%.2f-to-%.2f@%d", previous.Float64, price, time.Now().Unix()), nil
 	}
 	return "", nil
 }
-func (s *Store) LatestPriceDrop(ctx context.Context, source, id string) (string, error) {
+
+// LatestPriceDrop returns the newest recorded price drop of a listing, or
+// "" when there is none or the price has changed since (the drop no longer
+// describes the listing).
+func (s *Store) LatestPriceDrop(ctx context.Context, source, id string, currentPrice float64) (string, error) {
 	var key string
-	err := s.db.QueryRowContext(ctx, `SELECT event_key FROM price_drop_events WHERE source=? AND listing_id=? ORDER BY created_at DESC LIMIT 1`, source, id).Scan(&key)
+	err := s.db.QueryRowContext(ctx, `SELECT event_key FROM price_drop_events WHERE source=? AND listing_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1`, source, id).Scan(&key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	return key, err
+	if err != nil {
+		return "", err
+	}
+	if _, to, ok := ParsePriceDrop(key); !ok || to != currentPrice {
+		return "", nil
+	}
+	return key, nil
+}
+
+// ParsePriceDrop reads a price-drop key, "<from>-to-<to>" with an optional
+// "@<unix seconds>" suffix.
+func ParsePriceDrop(key string) (from, to float64, ok bool) {
+	key, _, _ = strings.Cut(key, "@")
+	f, t, found := strings.Cut(key, "-to-")
+	if !found {
+		return 0, 0, false
+	}
+	var err1, err2 error
+	from, err1 = strconv.ParseFloat(f, 64)
+	to, err2 = strconv.ParseFloat(t, 64)
+	return from, to, err1 == nil && err2 == nil
 }
 func (s *Store) SavePriceDrop(ctx context.Context, source, id, key string) error {
 	if key == "" {

@@ -5,9 +5,9 @@
 - Initial watch baseline is captured **before** the first sync. Already-known references are suppressed when `notify_existing=false`; references discovered in that sync are eligible. `--no-notify` still initializes the watch, deliberately establishing a no-alert baseline.
 - A single 404 is `suspected_removed`; a subsequent successful fetch does not increment the reopening generation. A confirmed removal (two 404s or 410), or an explicitly unavailable/under-option listing, followed by confirmed active status increments it.
 - Notification jobs are stored in SQLite, claimed atomically, and retried with exponential backoff, up to five attempts. Delivery is at-least-once; a crash after sending but before committing can produce a duplicate.
-- Overdue status checks are prioritized ahead of newly missing or modified entries, reducing starvation. `enrich_limit` still caps each watch's work per city.
+- Never-fetched references and overdue status checks share `enrich_limit` per watch city, each with at least half of it (either may use what the other leaves), so neither starves the other.
 - A confirmed price reduction is recorded separately and can generate `price_drop` alerts; previous listing-generation alerts are retained. Distinct drops to the same price after an intervening increase are not yet individually identified.
-- HTTP 403/429/5xx preserve the last good property data but change availability to unknown, preventing new notifications until successful verification.
+- HTTP 403/429/5xx preserve the last good property data. An active listing becomes unknown, preventing new notifications until successful verification; other statuses (removed, under option, unavailable, suspected removed) are kept. A source whose sync fails is skipped for that cycle instead of failing the whole check.
 
 ## Remaining limitations
 - **Not build-verified** in this environment (Go 1.23; module requires Go 1.25, and dependencies are not cached).

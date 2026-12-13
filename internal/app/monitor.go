@@ -166,7 +166,12 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 	cutoff := time.Now().Add(-refresh)
 	// Each source/city/category is discovered once, regardless of watch count.
 	// The Funda sitemap covers all cities, so it is synced once per category.
+	// A source that fails (403, a site redesign) is skipped for this cycle,
+	// so the other sources still refresh and alert. The check fails only
+	// when every sync failed.
 	discovered := map[string]bool{}
+	syncs, syncFailures := 0, 0
+	var lastSyncErr error
 	for _, w := range c.Watches {
 		for _, city := range w.Cities {
 			if err := ctx.Err(); err != nil {
@@ -184,10 +189,19 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 				continue
 			}
 			discovered[key] = true
+			syncs++
 			if _, err := syncSource(ctx, s, w.Source, city, w.Category, defaultIndex, "chrome", 30*time.Second); err != nil {
-				return fmt.Errorf("sync %s: %w", key, err)
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				syncFailures++
+				lastSyncErr = fmt.Errorf("sync %s: %w", key, err)
+				log.Warn("source sync failed, skipping it this cycle", "source", w.Source, "city", city, "category", w.Category, "err", err)
 			}
 		}
+	}
+	if syncs > 0 && syncFailures == syncs {
+		return lastSyncErr
 	}
 	// Refresh new and stale listings before evaluating any watch.
 	refreshed := map[string]bool{}
@@ -321,7 +335,7 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 			}
 			drop := priceDrops[l.Source+"|"+l.ID]
 			if drop == "" {
-				drop, err = s.LatestPriceDrop(ctx, l.Source, l.ID)
+				drop, err = s.LatestPriceDrop(ctx, l.Source, l.ID, l.Price)
 				if err != nil {
 					return err
 				}
@@ -348,7 +362,9 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 					}
 					message := alert.Format(w.Name, eventType, eventKey, l, details)
 					sendErr := monitor.Send(ctx, c.Providers[name], message)
-					if err := s.CompleteJob(ctx, w.Name, l.Source, l.ID, name, generation, eventType, eventKey, sendErr); err != nil {
+					// Record the outcome even if Ctrl+C arrived during Send:
+					// a job left "sending" would be resent after 3 minutes.
+					if err := s.CompleteJob(context.WithoutCancel(ctx), w.Name, l.Source, l.ID, name, generation, eventType, eventKey, sendErr); err != nil {
 						return err
 					}
 					if sendErr != nil {

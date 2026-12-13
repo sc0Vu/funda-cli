@@ -176,11 +176,15 @@ func Load(path string) (Config, error) {
 	if c.EnrichLimit <= 0 {
 		c.EnrichLimit = 50
 	}
-	if _, err = time.ParseDuration(c.Interval); err != nil {
+	if d, err := time.ParseDuration(c.Interval); err != nil {
 		return c, fmt.Errorf("interval: %w", err)
+	} else if d <= 0 {
+		return c, fmt.Errorf("interval must be positive, got %q", c.Interval)
 	}
-	if _, err = time.ParseDuration(c.RefreshAfter); err != nil {
+	if d, err := time.ParseDuration(c.RefreshAfter); err != nil {
 		return c, fmt.Errorf("refresh_after: %w", err)
+	} else if d <= 0 {
+		return c, fmt.Errorf("refresh_after must be positive, got %q", c.RefreshAfter)
 	}
 	names := map[string]bool{}
 	for i, w := range c.Watches {

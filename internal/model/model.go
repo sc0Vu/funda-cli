@@ -411,7 +411,7 @@ func normalizeStatus(value, offeringType string) string {
 		return "sold"
 	case "verhuurd", "rented":
 		return "rented"
-	case "onder bod", "under offer":
+	case "onder bod", "under offer", "onder optie", "under option":
 		return "under_offer"
 	case "verkocht onder voorbehoud":
 		return "sold_subject_to_conditions"

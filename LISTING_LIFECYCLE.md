@@ -5,10 +5,12 @@
 ## Status checks
 
 - A successful enrichment sets `active` only for a recognized availability indicator (`available`, `beschikbaar`, `te huur`, `te koop`). An unknown indicator is `unknown`, not automatically active.
-- `under_offer`, `rented_subject_to_conditions`, etc. are `under_option`; sold/rented are `unavailable`.
+- `under_offer`, `onder optie`, `rented_subject_to_conditions`, etc. are `under_option`; sold/rented are `unavailable`.
 - First HTTP 404: `suspected_removed`; second 404 or HTTP 410: `removed`. Neither is deleted from SQLite. `removed` listings are hidden from `funda search`, `funda serve` and `GET /api/v1/listings` (lookups by ID still find them); `funda search --removed` or `removed=only` lists them, `removed=include` shows them alongside the rest. Price games still use them.
-- HTTP 403, 429, 5xx, transport errors: retain stored property details but set lifecycle availability to `unknown` until a successful verification; do not send new alerts on uncertain availability.
-- Reappearance with the same source ID after `removed`, `suspected_removed`, `unavailable` or `under_option` increments `generation` when confirmed active; notification keys include generation.
+- HTTP 403, 429, 5xx, transport errors: retain stored property details. An `active` listing becomes `unknown` until a successful verification, so no alert is sent on uncertain availability. Any other status (`removed`, `suspected_removed`, `under_option`, `unavailable`) is kept, together with the 404 count: a removed listing stays hidden, `404, 503, 404` still confirms removal, and a later reactivation still counts as reopened.
+- Reappearance with the same source ID after `removed`, `unavailable` or `under_option` increments `generation` when confirmed active; notification keys include generation. A single 404 (`suspected_removed`) followed by an active fetch does not: one 404 is often a hiccup, and the listing was already alerted.
+- A price drop alerts once per drop. The same drop happening again later (1000 to 900, back to 1000, to 900 again) is a new event and alerts again. A watch or provider added later is only told about a drop while the listing still has the dropped price.
+- If one source fails to sync (403, a site redesign), the check skips it and still refreshes and alerts for the other sources; it fails only when every sync failed. New references and due rechecks share `enrich_limit`, each with at least half of it, so a city with many active listings still fetches its new ones.
 - The `status_refresh` configuration specifies intervals by status; `next_check_at` prevents rechecking removed entries every cycle.
 
 ## Reappearance with a different ID

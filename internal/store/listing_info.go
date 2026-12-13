@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strconv"
-	"strings"
 )
 
 // Lifecycle is a listing's availability as tracked by the monitor. See
@@ -51,14 +49,8 @@ func (s *Store) PriceDrops(ctx context.Context, source, id string) ([]PriceDrop,
 		if err := rows.Scan(&key, &at); err != nil {
 			return nil, err
 		}
-		// Keys are written by CurrentPriceEvent as "<from>-to-<to>".
-		from, to, ok := strings.Cut(key, "-to-")
+		f, t, ok := ParsePriceDrop(key)
 		if !ok {
-			continue
-		}
-		f, err1 := strconv.ParseFloat(from, 64)
-		t, err2 := strconv.ParseFloat(to, 64)
-		if err1 != nil || err2 != nil {
 			continue
 		}
 		out = append(out, PriceDrop{From: f, To: t, RecordedAt: at})
@@ -72,10 +64,14 @@ type CityCount struct {
 	Listings int    `json:"listings"`
 }
 
-// Cities lists the cities of known listings, most listings first. Cities
+// Cities lists the cities of known listings, most listings first. Listings
+// confirmed removed are not counted, matching what Search shows. Cities
 // are grouped case-insensitively and reported in lower case.
 func (s *Store) Cities(ctx context.Context) ([]CityCount, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT LOWER(city),COUNT(*) FROM listing_refs WHERE city<>'' GROUP BY LOWER(city) ORDER BY COUNT(*) DESC,LOWER(city)`)
+	rows, err := s.db.QueryContext(ctx, `SELECT LOWER(r.city),COUNT(*) FROM listing_refs r
+ LEFT JOIN listing_lifecycle lc ON lc.source=r.source AND lc.listing_id=r.id
+ WHERE r.city<>'' AND COALESCE(lc.availability_status,'') != 'removed'
+ GROUP BY LOWER(r.city) ORDER BY COUNT(*) DESC,LOWER(r.city)`)
 	if err != nil {
 		return nil, err
 	}

@@ -230,3 +230,16 @@ func TestLoadApplyProfile(t *testing.T) {
 		t.Fatalf("apply is optional: %+v, %v", c.Apply, err)
 	}
 }
+
+func TestLoadRejectsNonPositiveDurations(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "monitor.yaml")
+	for _, bad := range []string{"interval: 0s", "interval: -5m", "refresh_after: -1m", "refresh_after: 0s"} {
+		data := bad + "\nproviders:\n  tg: {type: telegram}\nwatches:\n  - {name: w, source: funda, city: utrecht, category: rent, notify: [tg]}\n"
+		if err := os.WriteFile(p, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "must be positive") {
+			t.Errorf("%s: got %v", bad, err)
+		}
+	}
+}

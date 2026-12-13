@@ -169,6 +169,13 @@ func runGame(ctx context.Context, s *store.Store, args []string) error {
 		}
 	}
 	reader := bufio.NewReader(os.Stdin)
+	// The game blocks on stdin, which ignores ctx: leave on the first
+	// Ctrl+C instead of after the next answer. Progress is saved per round.
+	stopOnInterrupt := context.AfterFunc(ctx, func() {
+		fmt.Println()
+		os.Exit(130)
+	})
+	defer stopOnInterrupt()
 	fmt.Printf("\nFUNDA %s (%s) | %d rounds | seed %d\n", strings.ToUpper(name), *mode, n, *seed)
 	fmt.Println("Offline simulation using cached listings. No real offers or applications are sent.")
 	fmt.Printf("Image mode: %s (optional photo manifest; links only)\n", resolvedImageMode)
@@ -312,7 +319,10 @@ func runGame(ctx context.Context, s *store.Store, args []string) error {
 					continue
 				}
 				if *mode == "buy" {
-					amount, err := askInt(reader, "Your simulated bid (€): ")
+					amount, err := askInt(reader, "Your simulated bid (€), or q to quit: ")
+					if err == io.EOF {
+						return nil
+					}
 					if err != nil {
 						return err
 					}

@@ -424,6 +424,9 @@ func runWatchList(args []string) error {
 		}
 		fmt.Printf("  Max price: %.0f | Min area: %.0f m² | Min bedrooms: %d\n", w.MaxPrice, w.MinArea, w.MinBedrooms)
 		fmt.Printf("  Notify: %s\n", strings.Join(w.Notify, ", "))
+		if w.AutoApply {
+			fmt.Println("  Auto-apply: on (sends viewing requests by itself)")
+		}
 	}
 	fmt.Println("\nNotification destinations:")
 	names := make([]string, 0, len(c.Providers))

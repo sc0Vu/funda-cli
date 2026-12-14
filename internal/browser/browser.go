@@ -7,7 +7,9 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
@@ -15,6 +17,10 @@ import (
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
+
+// ErrProfileInUse: another Chrome already runs with this profile (another
+// funda apply, an agent, or a window left open); Chrome allows one.
+var ErrProfileInUse = errors.New("apply's Chrome window is already open (another funda apply, an agent or a window left open); close it and try again")
 
 // Options configure the script that runs on every page the window loads.
 type Options struct {
@@ -63,6 +69,9 @@ func Open(ctx context.Context, url, profileDir string, opts Options) (*Session, 
 	})
 	if err := chromedp.Do(tabCtx, setup); err != nil {
 		s.Close()
+		if strings.Contains(err.Error(), "existing browser session") {
+			return nil, ErrProfileInUse
+		}
 		return nil, fmt.Errorf("start Chrome (is Chrome or Chromium installed?): %w", err)
 	}
 	if opts.Binding != "" && opts.OnBinding != nil {

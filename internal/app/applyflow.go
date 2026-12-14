@@ -199,7 +199,7 @@ func (u *uiActions) Apply(ctx context.Context, source, id string) (api.ApplyStar
 	a, err := openApply(u.ctx, u.store, *u.profile, message, target)
 	if err != nil {
 		u.release()
-		return api.ApplyStarted{}, err
+		return api.ApplyStarted{}, uiError(err)
 	}
 	u.mu.Lock()
 	u.applying[key] = a
@@ -283,7 +283,7 @@ func (u *uiActions) PrepareWithdraw(ctx context.Context, source, id string, forc
 	sess, err := browser.Open(u.ctx, wd.WithdrawURL(), profile, browser.Options{})
 	if err != nil {
 		u.release()
-		return "", "", err
+		return "", "", uiError(err)
 	}
 	w := &withdrawal{source: l.Source, id: l.ID, desc: make(chan string, 1), answer: make(chan bool, 1), done: make(chan error, 1)}
 	token := newToken()
@@ -441,7 +441,7 @@ func (u *uiActions) AutoApply(ctx context.Context, source, id string, dryRun boo
 	}
 	defer u.release()
 	sent, removed, err := autoApply(ctx, u.store, applicant(u.profile), l, dryRun, defaultDrawGrace)
-	return api.AutoApplied{Sent: sent, DryRun: dryRun, Removed: removed}, err
+	return api.AutoApplied{Sent: sent, DryRun: dryRun, Removed: removed}, uiError(err)
 }
 
 // applicant is the data automatic applications may send; empty without an
@@ -460,3 +460,11 @@ func (e unsupportedError) Error() string {
 	return string(e) + ": automatic applications are not supported"
 }
 func (unsupportedError) Permanent() bool { return true }
+
+// uiError turns errors the UI should show plainly into api errors.
+func uiError(err error) error {
+	if errors.Is(err, browser.ErrProfileInUse) {
+		return api.ErrBrowserBusy
+	}
+	return err
+}

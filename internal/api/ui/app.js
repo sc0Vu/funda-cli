@@ -409,11 +409,13 @@ function listTable(items, extra = []) {
     h("td", { class: "num" }, l.bedrooms || "–"),
     h("td", {}, l.energy_label || "–"),
     h("td", {}, l.has_details ? statusBadge(l.status) || "" : h("span", { class: "badge" }, "not fetched")),
-    extra.map((c) => h("td", {}, c.cell(l)))));
+    extra.map((c) => h("td", {}, c.cell(l))),
+    h("td", {}, l.applied_at ? badge("Applied", "good")
+      : h("button", { class: "small", title: "Apply to this listing", onclick: (e) => { e.stopPropagation(); applyDialog(l); } }, "Apply"))));
   return h("table", {},
     h("thead", {}, h("tr", {}, ["Source", "Address", "City", "Postcode", "Type"].map((t) => h("th", {}, t)),
       ["Price", "Area", "Bed"].map((t) => h("th", { class: "num" }, t)), h("th", {}, "Energy"), h("th", {}, "Status"),
-      extra.map((c) => h("th", {}, c.title)))),
+      extra.map((c) => h("th", {}, c.title)), h("th", {}, ""))),
     h("tbody", {}, rows));
 }
 
@@ -477,11 +479,29 @@ const idle = (btn) => { btn.disabled = false; btn.textContent = btn.dataset.labe
 // applyPanel: open the prefilled form in Chrome (on the machine running
 // funda serve), then record whether it was sent. Applied listings can be
 // forgotten, or removed on the site where the source supports it.
-function applyPanel(l, src) {
+// applyDialog opens the apply panel for a listing from a list row.
+async function applyDialog(row) {
+  const body = h("div", {}, h("p", { class: "muted" }, "Loading…"));
+  const dlg = h("dialog", { class: "apply-dialog", onclose: () => dlg.remove() },
+    h("div", { class: "row" }, h("h3", {}, title(row)), h("button", { class: "small", onclick: () => dlg.close() }, "Close")),
+    body);
+  document.body.append(dlg);
+  dlg.showModal();
+  try {
+    const l = await api("listings/" + encodeURIComponent(row.source) + "/" + encodeURIComponent(row.id));
+    const src = await sourceInfo(l.source);
+    body.replaceChildren(h("p", { class: "muted" }, l.city, " · ", fmtPrice(l.price), " · ", h("a", { href: detailHref(l), onclick: () => dlg.close() }, "details")),
+      applyPanel(l, src, () => { dlg.close(); route(); }));
+  } catch (e) {
+    body.replaceChildren(h("p", { class: "error-inline" }, e.message));
+  }
+}
+
+function applyPanel(l, src, onChange = route) {
   const box = h("div", { class: "apply" });
   const show = (...nodes) => box.replaceChildren(...nodes);
   const fail = (err) => box.append(h("p", { class: "error-inline" }, err.message));
-  const reload = () => route();
+  const reload = () => onChange();
 
   if (l.applied_at) {
     const forget = h("button", { onclick: async () => {

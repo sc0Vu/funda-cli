@@ -247,7 +247,8 @@ others get `421 Misdirected Request`, which blocks DNS rebinding pages from
 reading your data. It never returns notification credentials or provider
 settings, and URLs in stored send errors are replaced with `<url>`.
 
-The UI can also apply: **Apply in Chrome** on a listing opens apply's
+The UI can also apply, from a listing page or the **Apply** button on each
+row of the listing tables: **Apply in Chrome** opens apply's
 Chrome window on the machine running `funda serve`, prefilled as with
 `funda apply`; you send the form there, then click **I sent it** to record
 it. The **Applications** page lists recorded applications with each
@@ -269,7 +270,7 @@ these actions (`403`).
 | `GET /api/v1/notifications` | Alert history, newest first: `watch`, `provider`, `event_type` (`new_match`, `reopened`, `price_drop`), `status`, `attempts`, `last_error` and the listing. Query parameters: `watch`, `status` (`pending`, `sending`, `sent`, `failed`, `skipped`), `limit`, `offset`. |
 | `GET /api/v1/monitor` | Config, check lock, last heartbeat (`FUNDA_HEALTH_FILE`), and with `--watch` the loop's last and next check. |
 | `GET /api/v1/applications` | `{"items", "limits", "available"}`: recorded applications (same fields as `funda apply list --json`) and, per capped source, `max`, `open`, `manage_url`, `keep_hint`, `reached`. |
-| `POST /api/v1/apply/{source}/{id}` | Opens the prefilled form in Chrome; returns `target`, `message` and `limit`. One Chrome window at a time (`409` when busy). |
+| `POST /api/v1/apply/{source}/{id}` | Opens the prefilled form in Chrome; returns `target`, `message` and `limit`. One Chrome window at a time: `409` when busy, also when apply's Chrome profile is open elsewhere (another `funda apply`, an agent, a window left open). |
 | `POST /api/v1/apply/{source}/{id}/finish` | Body `{"sent": true|false}`: closes Chrome; `true` records the application and remembers typed fields. |
 | `DELETE /api/v1/applications/{source}/{id}` | Forgets a recorded application (not on the site). |
 | `POST /api/v1/applications/{source}/{id}/withdraw` | Body `{"force": false}`: finds the request on the site and returns `token` and the site's `description`. Nothing is clicked yet. |

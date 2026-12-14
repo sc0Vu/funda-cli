@@ -100,7 +100,7 @@ func (srv Server) actionError(w http.ResponseWriter, r *http.Request, err error)
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, ErrUnknownToken):
 		writeError(w, http.StatusNotFound, err.Error())
-	case strings.Contains(err.Error(), "in use"), strings.Contains(err.Error(), "not found"),
+	case errors.Is(err, ErrBrowserBusy), strings.Contains(err.Error(), "in use"), strings.Contains(err.Error(), "not found"),
 		strings.Contains(err.Error(), "not supported"), strings.Contains(err.Error(), "no application"),
 		strings.Contains(err.Error(), "draw"), strings.Contains(err.Error(), "not logged in"),
 		strings.Contains(err.Error(), "no interest"):
@@ -202,6 +202,9 @@ func (srv Server) confirmWithdraw(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"removed": body.Confirm})
 }
+
+// ErrBrowserBusy: apply's Chrome profile is in use elsewhere (409).
+var ErrBrowserBusy = errors.New("apply's Chrome window is already open (another funda apply, an agent or a window left open); close it and try again")
 
 // AutoApplied is the result of an automatic application.
 type AutoApplied struct {

@@ -19,6 +19,9 @@ type fakeActions struct {
 
 func (f *fakeActions) Apply(_ context.Context, source, id string) (ApplyStarted, error) {
 	f.calls = append(f.calls, "apply "+source+"/"+id)
+	if id == "chrome" {
+		return ApplyStarted{}, ErrBrowserBusy
+	}
 	if id == "busy" {
 		return ApplyStarted{}, errors.New("apply's Chrome window is in use")
 	}
@@ -119,6 +122,11 @@ func TestApplyFlow(t *testing.T) {
 		t.Errorf("started: %+v", started)
 	}
 	send(t, ts, "POST", "/api/v1/apply/mvgm/busy", "", ok, http.StatusConflict, nil)
+	var busyErr struct{ Error string }
+	send(t, ts, "POST", "/api/v1/apply/mvgm/chrome", "", ok, http.StatusConflict, &busyErr)
+	if !strings.Contains(busyErr.Error, "already open") {
+		t.Errorf("busy error: %q", busyErr.Error)
+	}
 	var fin struct {
 		Recorded bool           `json:"recorded"`
 		Saved    map[string]int `json:"saved_fields"`
@@ -144,7 +152,7 @@ func TestApplyFlow(t *testing.T) {
 		t.Errorf("auto: %+v", auto)
 	}
 	send(t, ts, "POST", "/api/v1/apply/mvgm/3/auto", "", nil, http.StatusForbidden, nil)
-	if strings.Join(f.calls, ";") != "apply mvgm/3;apply mvgm/busy;finish mvgm/3;forget mvgm/3;auto mvgm/3" {
+	if strings.Join(f.calls, ";") != "apply mvgm/3;apply mvgm/busy;apply mvgm/chrome;finish mvgm/3;forget mvgm/3;auto mvgm/3" {
 		t.Errorf("calls: %v", f.calls)
 	}
 }

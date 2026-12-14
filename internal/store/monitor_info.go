@@ -11,22 +11,24 @@ import (
 // NotificationJob is one alert in the notification queue, with the
 // listing's address, city and price when its details are known.
 type NotificationJob struct {
-	Watch      string  `json:"watch"`
-	Source     string  `json:"source"`
-	ListingID  string  `json:"listing_id"`
-	Provider   string  `json:"provider"`
-	EventType  string  `json:"event_type"`
-	EventKey   string  `json:"event_key"`
-	Status     string  `json:"status"`
-	Attempts   int     `json:"attempts"`
-	LastError  string  `json:"last_error,omitempty"`
-	CreatedAt  string  `json:"created_at"`
-	SentAt     string  `json:"sent_at,omitempty"`
-	NextTryAt  string  `json:"next_attempt_at,omitempty"`
-	Address    string  `json:"address"`
-	City       string  `json:"city"`
-	Price      float64 `json:"price"`
-	ListingURL string  `json:"url"`
+	Watch     string  `json:"watch"`
+	Source    string  `json:"source"`
+	ListingID string  `json:"listing_id"`
+	Provider  string  `json:"provider"`
+	EventType string  `json:"event_type"`
+	EventKey  string  `json:"event_key"`
+	Status    string  `json:"status"`
+	Attempts  int     `json:"attempts"`
+	LastError string  `json:"last_error,omitempty"`
+	CreatedAt string  `json:"created_at"`
+	SentAt    string  `json:"sent_at,omitempty"`
+	NextTryAt string  `json:"next_attempt_at,omitempty"`
+	Address   string  `json:"address"`
+	City      string  `json:"city"`
+	Price     float64 `json:"price"`
+	// EnergyLabel is the listing's label (A+++..G), empty when unknown.
+	EnergyLabel string `json:"energy_label,omitempty"`
+	ListingURL  string `json:"url"`
 }
 
 // NotificationQuery filters NotificationJobs. Empty fields match all.
@@ -62,7 +64,7 @@ func (s *Store) NotificationJobs(ctx context.Context, q NotificationQuery) ([]No
 	args = append(args, q.Limit, q.Offset)
 	rows, err := s.db.QueryContext(ctx, `SELECT j.watch_name,j.source,j.listing_id,j.provider,j.event_type,j.event_key,j.status,j.attempts,
  COALESCE(j.last_error,''),j.created_at,COALESCE(j.sent_at,''),COALESCE(j.next_attempt_at,''),
- COALESCE(l.address,''),COALESCE(l.city,r.city,''),COALESCE(l.price,0),COALESCE(l.url,r.url,'')
+ COALESCE(l.address,''),COALESCE(l.city,r.city,''),COALESCE(l.price,0),COALESCE(l.energy_label,''),COALESCE(l.url,r.url,'')
  FROM notification_jobs j
  LEFT JOIN listings l ON l.source=j.source AND l.id=j.listing_id
  LEFT JOIN listing_refs r ON r.source=j.source AND r.id=j.listing_id
@@ -75,7 +77,7 @@ func (s *Store) NotificationJobs(ctx context.Context, q NotificationQuery) ([]No
 	for rows.Next() {
 		var j NotificationJob
 		if err := rows.Scan(&j.Watch, &j.Source, &j.ListingID, &j.Provider, &j.EventType, &j.EventKey, &j.Status, &j.Attempts,
-			&j.LastError, &j.CreatedAt, &j.SentAt, &j.NextTryAt, &j.Address, &j.City, &j.Price, &j.ListingURL); err != nil {
+			&j.LastError, &j.CreatedAt, &j.SentAt, &j.NextTryAt, &j.Address, &j.City, &j.Price, &j.EnergyLabel, &j.ListingURL); err != nil {
 			return nil, err
 		}
 		j.CreatedAt, j.SentAt, j.NextTryAt = rfc3339(j.CreatedAt), rfc3339(j.SentAt), rfc3339(j.NextTryAt)

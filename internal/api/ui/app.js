@@ -255,12 +255,13 @@ async function renderNotifications(gen, params) {
     h("td", {}, eventLabel(j)),
     h("td", { class: "addr" }, h("a", { href: detailHref({ source: j.source, id: j.listing_id }) }, j.address || j.listing_id), " ", h("span", { class: "muted" }, j.city)),
     h("td", { class: "num" }, fmtPrice(j.price)),
+    h("td", {}, j.energy_label || h("span", { class: "muted" }, "–")),
     h("td", {}, badge(jobStatus(j), kinds[j.status])),
     h("td", { class: "num" }, j.attempts),
     h("td", { class: "err", title: j.last_error || "" }, j.last_error || "")));
   const goto = (off) => () => { const next = new URLSearchParams(params); next.set("offset", String(off)); setParams(next); };
   app.replaceChildren(bar,
-    h("table", {}, h("thead", {}, h("tr", {}, ["Queued", "Watch", "Provider", "Event", "Listing", "Price", "Status", "Tries", "Error"].map((t) => h("th", {}, t)))), h("tbody", {}, rows)),
+    h("table", {}, h("thead", {}, h("tr", {}, ["Queued", "Watch", "Provider", "Event", "Listing", "Price", "Energy", "Status", "Tries", "Error"].map((t) => h("th", {}, t)))), h("tbody", {}, rows)),
     h("div", { class: "pager" },
       h("button", { disabled: page.offset === 0, onclick: goto(Math.max(0, page.offset - page.limit)) }, "← Newer"),
       h("button", { disabled: page.next_offset === null, onclick: page.next_offset !== null ? goto(page.next_offset) : undefined }, "Older →")));

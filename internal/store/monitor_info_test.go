@@ -22,7 +22,7 @@ func TestNotificationQueries(t *testing.T) {
 	if err := s.UpsertRefs(ctx, []model.ListingRef{{Source: "funda", ID: "1", URL: "https://example.org/1", City: "utrecht", TransactionType: "rent", FirstSeenAt: now, LastSeenAt: now}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpsertListing(ctx, model.Listing{Source: "funda", ID: "1", URL: "https://example.org/1", City: "utrecht", Address: "Street 1", Price: 1500}); err != nil {
+	if err := s.UpsertListing(ctx, model.Listing{Source: "funda", ID: "1", URL: "https://example.org/1", City: "utrecht", Address: "Street 1", Price: 1500, EnergyLabel: "A+"}); err != nil {
 		t.Fatal(err)
 	}
 	job := func(watch, provider, event string, sendErr error) {
@@ -48,7 +48,7 @@ func TestNotificationQueries(t *testing.T) {
 	if err != nil || len(all) != 4 {
 		t.Fatalf("all: %d %v", len(all), err)
 	}
-	if all[0].Address != "Street 1" || all[0].Price != 1500 || all[0].ListingURL != "https://example.org/1" {
+	if all[0].Address != "Street 1" || all[0].Price != 1500 || all[0].EnergyLabel != "A+" || all[0].ListingURL != "https://example.org/1" {
 		t.Fatalf("listing join: %+v", all[0])
 	}
 	failed, err := s.NotificationJobs(ctx, NotificationQuery{Status: "failed"})

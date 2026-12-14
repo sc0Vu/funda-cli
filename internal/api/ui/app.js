@@ -498,10 +498,17 @@ async function applyDialog(row) {
   }
 }
 
+// setError shows err as box's one error line, replacing an earlier one.
+function setError(box, err) {
+  let line = [...box.children].find((c) => c.classList.contains("error-inline"));
+  if (!line) box.append(line = h("p", { class: "error-inline" }));
+  line.textContent = err.message || String(err);
+}
+
 function applyPanel(l, src, onChange = route) {
   const box = h("div", { class: "apply" });
   const show = (...nodes) => box.replaceChildren(...nodes);
-  const fail = (err) => box.append(h("p", { class: "error-inline" }, err.message));
+  const fail = (err) => setError(box, err);
   const reload = () => onChange();
 
   if (l.applied_at) {
@@ -570,7 +577,7 @@ async function withdraw(l, btn, box, done, force = false) {
   } catch (e) {
     idle(btn);
     if (/draw/.test(e.message) && !force && confirm(e.message + "\n\nRemove it anyway?")) return withdraw(l, btn, box, done, true);
-    box.append(h("p", { class: "error-inline" }, e.message));
+    setError(box, e);
   }
 }
 
@@ -593,13 +600,13 @@ async function renderApplications(gen) {
       h("thead", {}, h("tr", {}, ["Applied", "Address", "City", "Price", "Source", ""].map((t) => h("th", {}, t)))),
       h("tbody", {}, data.items.map((a) => {
         const l = { source: a.source, id: a.listing_id };
-        const cell = h("td", { class: "row" });
+        const cell = h("td", { class: "actions" });
         const forget = h("button", { onclick: async () => {
           if (!confirm("Forget this application in funda? It stays on the site.")) return;
-          try { await post(`applications/${encodeURIComponent(a.source)}/${encodeURIComponent(a.listing_id)}`, undefined, "DELETE"); route(); } catch (e) { cell.append(h("span", { class: "error-inline" }, e.message)); }
+          try { await post(`applications/${encodeURIComponent(a.source)}/${encodeURIComponent(a.listing_id)}`, undefined, "DELETE"); route(); } catch (e) { setError(cell, e); }
         } }, "Forget");
         const remove = can[a.source] && can[a.source].withdraw && h("button", { class: "danger", onclick: () => withdraw(l, remove, cell, route) }, "Remove on site…");
-        cell.append(remove || "", forget);
+        cell.append(h("div", { class: "row" }, remove || "", forget));
         return h("tr", {},
           h("td", {}, fmtDate(a.applied_at)),
           h("td", { class: "addr" }, h("a", { href: detailHref(l) }, a.address || a.listing_id)),

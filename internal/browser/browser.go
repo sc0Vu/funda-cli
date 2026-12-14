@@ -70,7 +70,7 @@ func Open(ctx context.Context, url, profileDir string, opts Options) (*Session, 
 	})
 	if err := chromedp.Do(tabCtx, setup); err != nil {
 		s.Close()
-		if strings.Contains(err.Error(), "existing browser session") {
+		if profileInUse(err.Error()) {
 			return nil, ErrProfileInUse
 		}
 		return nil, fmt.Errorf("start Chrome (is Chrome or Chromium installed?): %w", err)
@@ -94,6 +94,13 @@ func Open(ctx context.Context, url, profileDir string, opts Options) (*Session, 
 		return nil, fmt.Errorf("open %s: %w", url, err)
 	}
 	return s, nil
+}
+
+// profileInUse reports whether Chrome failed to start because another
+// Chrome has the profile: a visible one hands over ("Opening in existing
+// browser session"), others fail on the lock file.
+func profileInUse(msg string) bool {
+	return strings.Contains(msg, "existing browser session") || strings.Contains(msg, "SingletonLock")
 }
 
 // closeStartTab closes the about:blank tab Chrome opens at start next to

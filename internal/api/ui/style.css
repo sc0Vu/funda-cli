@@ -70,3 +70,6 @@ dialog.apply-dialog{background:var(--panel);color:var(--text);border:1px solid v
 dialog.apply-dialog::backdrop{background:rgba(0,0,0,.55)}
 dialog.apply-dialog .row{display:flex;justify-content:space-between;align-items:center;gap:8px}
 dialog.apply-dialog h3{margin:0}
+.error-inline{overflow-wrap:anywhere;white-space:normal}
+td.actions{min-width:180px;max-width:320px}
+td.actions .error-inline{font-size:12px}

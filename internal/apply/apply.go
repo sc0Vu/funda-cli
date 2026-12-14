@@ -31,6 +31,24 @@ type Profile struct {
 	Email     string `json:"email"`
 	Phone     string `json:"phone,omitempty"`
 	Message   string `json:"message"`
+	// Residence and AutoConsent are only used by automatic applications
+	// (model.Applicant). Residence: "nl", "eu" or "non_eu".
+	Residence   string `json:"residence,omitempty"`
+	AutoConsent bool   `json:"auto_consent,omitempty"`
+}
+
+// Applicant returns what automatic applications may send. The name is
+// split like FillScript does when first_name/last_name are not set.
+func (p Profile) Applicant() model.Applicant {
+	first, last, _ := strings.Cut(strings.TrimSpace(p.Name), " ")
+	if f := strings.TrimSpace(p.FirstName); f != "" {
+		first = f
+	}
+	if l := strings.TrimSpace(p.LastName); l != "" {
+		last = l
+	}
+	return model.Applicant{FirstName: first, LastName: strings.TrimSpace(last), Email: strings.TrimSpace(p.Email),
+		Phone: strings.TrimSpace(p.Phone), Residence: p.Residence, Consent: p.AutoConsent}
 }
 
 // Validate reports a missing or malformed field.
@@ -43,6 +61,11 @@ func (p Profile) Validate() error {
 	}
 	if strings.TrimSpace(p.Message) == "" {
 		return fmt.Errorf("apply: message is required")
+	}
+	switch p.Residence {
+	case "", "nl", "eu", "non_eu":
+	default:
+		return fmt.Errorf("apply: residence must be nl, eu or non_eu")
 	}
 	return nil
 }

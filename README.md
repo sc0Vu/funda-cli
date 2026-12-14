@@ -188,7 +188,8 @@ not single flats, with the building's postcode, so postcode ranges select
 whole buildings. The exception is OurDomain Bullewijk, which is listed per
 flat (address, rent, m², bedrooms, energy label, real status) from its
 Presendoo availability app, and `funda apply` opens that flat's contact
-form. See
+form; `funda apply --auto` can sign you up for it (see SOURCES.md: needs
+`residence` and `auto_consent`, which includes an EDR credit check). See
 [SOURCES.md](SOURCES.md) for discovery, field coverage and limits (for
 example, Vesteda has no postcodes, so postcode watches never match it).
 
@@ -465,6 +466,9 @@ apply:
   message: |
     Dear landlord, I would like to view {address} in {city}.
     Kind regards, {name}
+  # Only for automatic applications on Presendoo (OurDomain Bullewijk):
+  # residence: nl          # registered with a Dutch municipality (nl, eu, non_eu)
+  # auto_consent: true     # let funda tick consent boxes, incl. an EDR credit check
 ```
 
 Message placeholders: `{name}`, `{email}`, `{phone}`, `{address}`,

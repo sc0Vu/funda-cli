@@ -27,7 +27,8 @@ names. Examples: `examples/monitor.json`, `examples/monitor.yaml`.
 - `postcodes`: prefixes (`"35"`, `"3511"`, `"3511AB"`) or inclusive ranges
   of the same form (`"1181-1189"`, `"3511AA-3511KZ"`). Quote them in YAML.
 - `max_price`, `min_area`, `min_bedrooms`: 0 means no filter.
-- `auto_apply: true` (MVGM watches only): send a viewing request to each
+- `auto_apply: true` (MVGM watches; OurDomain watches for Bullewijk flats,
+  which also need `apply.residence` and `apply.auto_consent`): send a viewing request to each
   new match without the user (see MVGM.md "Apply automatically"). Add it
   only when the user asks; it sends real applications.
 - `notify`: names from `providers`. Provider credentials are env var names

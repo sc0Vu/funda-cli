@@ -58,7 +58,7 @@ func runApply(ctx context.Context, s *store.Store, args []string) error {
 		log.Warn("already applied to this listing", "source", l.Source, "id", l.ID, "applied_at", at)
 	}
 	if *auto {
-		return runAutoApply(ctx, s, l, *dryRun, *grace)
+		return runAutoApply(ctx, s, applicant(c.Apply), l, *dryRun, *grace)
 	}
 	l, message, target := prepareApply(ctx, s, *c.Apply, l)
 	if err := warnApplyLimit(ctx, s, l.Source, l.ID); err != nil {
@@ -284,11 +284,11 @@ func withdrawOnSite(ctx context.Context, source, id, url string, force bool) err
 	return nil
 }
 
-func runAutoApply(ctx context.Context, s *store.Store, l model.Listing, dryRun bool, grace time.Duration) error {
+func runAutoApply(ctx context.Context, s *store.Store, who model.Applicant, l model.Listing, dryRun bool, grace time.Duration) error {
 	if l.URL == "" {
 		return fmt.Errorf("%s %s has no URL", l.Source, l.ID)
 	}
-	sent, removed, err := autoApply(ctx, s, l, dryRun, grace)
+	sent, removed, err := autoApply(ctx, s, who, l, dryRun, grace)
 	for _, r := range removed {
 		fmt.Printf("removed on the site (could no longer get a viewing): %s\n", r)
 	}

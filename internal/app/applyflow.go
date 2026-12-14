@@ -361,7 +361,7 @@ const defaultDrawGrace = 24 * time.Hour
 // form, for sources that support it (sources.AutoApplier), in apply's
 // Chrome profile. Requests the source removed to free a slot are forgotten
 // locally; a sent application is recorded. dryRun sends nothing.
-func autoApply(ctx context.Context, s *store.Store, l model.Listing, dryRun bool, grace time.Duration) (sent bool, removed []string, err error) {
+func autoApply(ctx context.Context, s *store.Store, who model.Applicant, l model.Listing, dryRun bool, grace time.Duration) (sent bool, removed []string, err error) {
 	src, err := sources.Get(l.Source)
 	if err != nil {
 		return false, nil, err
@@ -376,7 +376,7 @@ func autoApply(ctx context.Context, s *store.Store, l model.Listing, dryRun bool
 	}
 	defer closeBrowser()
 	log := logging.From(ctx)
-	removed, sent, err = aa.AutoApply(ctx, l.URL, dryRun, grace, nav, run, func(msg string, args ...any) {
+	removed, sent, err = aa.AutoApply(ctx, who, l.URL, dryRun, grace, nav, run, func(msg string, args ...any) {
 		log.Info(msg, append([]any{"source", l.Source, "listing", l.ID}, args...)...)
 	})
 	if len(removed) > 0 {
@@ -433,6 +433,15 @@ func (u *uiActions) AutoApply(ctx context.Context, source, id string, dryRun boo
 		return api.AutoApplied{}, err
 	}
 	defer u.release()
-	sent, removed, err := autoApply(ctx, u.store, l, dryRun, defaultDrawGrace)
+	sent, removed, err := autoApply(ctx, u.store, applicant(u.profile), l, dryRun, defaultDrawGrace)
 	return api.AutoApplied{Sent: sent, DryRun: dryRun, Removed: removed}, err
+}
+
+// applicant is the data automatic applications may send; empty without an
+// apply section (sources that need it then refuse).
+func applicant(p *apply.Profile) model.Applicant {
+	if p == nil {
+		return model.Applicant{}
+	}
+	return p.Applicant()
 }

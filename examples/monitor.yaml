@@ -75,6 +75,8 @@ watches:
 #   last_name: de Vries
 #   email: sam@example.org
 #   phone: "0612345678"
+#   residence: nl          # Presendoo auto-apply: nl, eu or non_eu
+#   auto_consent: true     # Presendoo auto-apply: consent incl. EDR credit check
 #   message: |
 #     Dear landlord, I would like to view {address} in {city}.
 #     Kind regards, {name}

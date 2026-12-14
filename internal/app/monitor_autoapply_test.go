@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sc0vu/funda-cli/internal/model"
 	"github.com/sc0vu/funda-cli/internal/monitor"
 	"github.com/sc0vu/funda-cli/internal/sources"
 	"github.com/sc0vu/funda-cli/internal/store"
@@ -22,7 +23,7 @@ type autoSource struct {
 	calls   []string
 }
 
-func (a *autoSource) AutoApply(_ context.Context, listing string, dryRun bool, _ time.Duration, _ func(string) error,
+func (a *autoSource) AutoApply(_ context.Context, _ model.Applicant, listing string, dryRun bool, _ time.Duration, _ func(string) error,
 	_ func(string) (string, error), _ func(string, ...any)) ([]string, bool, error) {
 	a.calls = append(a.calls, listing)
 	if a.err != nil {

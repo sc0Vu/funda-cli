@@ -182,7 +182,8 @@ type AutoApplier interface {
 	// remove requests that can no longer succeed (removed reports
 	// their listing IDs or URLs, as the source names them). dryRun sends
 	// and removes nothing.
-	AutoApply(ctx context.Context, listing string, dryRun bool, grace time.Duration, nav func(string) error,
+	// who is the applicant's data, for sites that do not prefill it.
+	AutoApply(ctx context.Context, who model.Applicant, listing string, dryRun bool, grace time.Duration, nav func(string) error,
 		run func(string) (string, error), log func(string, ...any)) (removed []string, sent bool, err error)
 }
 
@@ -194,7 +195,7 @@ func Permanent(err error) bool {
 	return errors.As(err, &p) && p.Permanent()
 }
 
-func (MVGM) AutoApply(ctx context.Context, listing string, dryRun bool, grace time.Duration, nav func(string) error,
+func (MVGM) AutoApply(ctx context.Context, _ model.Applicant, listing string, dryRun bool, grace time.Duration, nav func(string) error,
 	run func(string) (string, error), log func(string, ...any)) ([]string, bool, error) {
 	res, err := mvgm.AutoApply(ctx, listing, dryRun, grace, nav, run, log)
 	var removed []string

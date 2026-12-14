@@ -124,7 +124,10 @@ types in Greystar buildings, not single flats; their postcode is the
 building's, so postcode ranges match whole buildings. OurDomain Bullewijk
 is the exception: one listing per flat (IDs like
 `amsterdam-bullewijk-15-a7`) with real status, size and energy label, and
-`funda apply` opens the flat's Presendoo contact form.
+`funda apply` opens the flat's Presendoo contact form. `funda apply --auto`
+also works for Bullewijk flats if the apply section sets `residence`
+(nl/eu/non_eu) and `auto_consent: true`; that consent includes an EDR
+credit check, so never set it for the user without asking.
 
 ## Rules for agents
 

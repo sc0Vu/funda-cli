@@ -348,7 +348,7 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 			}
 			note := ""
 			if w.AutoApply {
-				applied, n, err := monitorAutoApply(ctx, s, w.Name, l, generation)
+				applied, n, err := monitorAutoApply(ctx, s, applicant(c.Apply), w.Name, l, generation)
 				if err != nil {
 					return err
 				}
@@ -469,7 +469,7 @@ const autoApplyJob = "auto_apply"
 // applied reports a sent application; note is a line for this cycle's
 // alerts (why it failed, or what it removed). Only store errors are
 // returned; a failed application is recorded on the job.
-func monitorAutoApply(ctx context.Context, s *store.Store, watch string, l model.Listing, generation int) (applied bool, note string, err error) {
+func monitorAutoApply(ctx context.Context, s *store.Store, who model.Applicant, watch string, l model.Listing, generation int) (applied bool, note string, err error) {
 	key := strconv.Itoa(generation)
 	if err := s.QueueJob(ctx, watch, l.Source, l.ID, autoApplyJob, generation, "auto_apply", key); err != nil {
 		return false, "", err
@@ -479,7 +479,7 @@ func monitorAutoApply(ctx context.Context, s *store.Store, watch string, l model
 		return false, "", err
 	}
 	log := logging.From(ctx)
-	sent, removed, applyErr := autoApply(ctx, s, l, false, defaultDrawGrace)
+	sent, removed, applyErr := autoApply(ctx, s, who, l, false, defaultDrawGrace)
 	if applyErr == nil && !sent {
 		applyErr = errors.New("not sent")
 	}

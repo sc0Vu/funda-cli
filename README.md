@@ -254,6 +254,9 @@ found.
 ./funda app --config monitor.yaml --watch
 ```
 
+The UI follows your system's light or dark setting; the header button
+switches between Auto, Light and Dark, remembered per browser.
+
 The UI is also an installable web app: in Chrome or Edge, use **Install** in
 the address bar for a window and Dock or Start-menu icon. On a phone, reach
 your computer over Tailscale (`tailscale serve 8787` gives an HTTPS name),

@@ -1,8 +1,8 @@
 // funda service worker: makes the UI installable and opens it instantly.
 // It caches only the UI shell. API answers (/api/) are never cached, so
 // data is always live; when the server is down the page says so.
-const CACHE = "funda-shell-v1";
-const SHELL = ["/", "/index.html", "/app.js", "/style.css", "/manifest.webmanifest", "/icons/icon-192.png",
+const CACHE = "funda-shell-v2";
+const SHELL = ["/", "/index.html", "/theme.js", "/app.js", "/style.css", "/manifest.webmanifest", "/icons/icon-192.png",
   "/vendor/leaflet/leaflet.js", "/vendor/leaflet/leaflet.css"];
 
 self.addEventListener("install", (e) => {

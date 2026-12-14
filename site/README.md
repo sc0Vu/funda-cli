@@ -28,7 +28,11 @@ The live demo needs `make wasm` to be run first; without it the page cannot load
 ## Customization
 
 - `index.html` — copy, links, sections and example output
-- `styles.css` — layout, colors and responsive design
+- `styles.css` — layout, colors and responsive design (dark theme)
+- `styles-light.css`, `watch-editor-light.css` — light theme, generated
+  from the dark files: run `go run ./scripts/sitetheme` after editing
+  `styles.css` or `watch-editor.css` (a test fails when they are stale)
+- `theme.js` — Auto/Light/Dark button; Auto follows the system setting
 - `script.js` — Docker / Go command tabs and copy button
 - `favicon.svg` — brand icon
 

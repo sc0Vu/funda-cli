@@ -33,4 +33,4 @@
 .ui-shot{display:none;width:100%;height:auto}
 #ui-tab-list:checked~.ui-frame .ui-shot-list,#ui-tab-map:checked~.ui-frame .ui-shot-map,#ui-tab-detail:checked~.ui-frame .ui-shot-detail,#ui-tab-alerts:checked~.ui-frame .ui-shot-alerts{display:block}
 .ui-note{color:var(--muted);font-size:13px;margin-top:10px}
-.term-apply{margin-top:6px}
+.term-apply{margin-top:6px}.nav-right{display:flex;align-items:center;gap:10px}.theme-toggle{background:transparent;border:1px solid #37424a;color:#b1bbc0;padding:10px 12px;border-radius:9px;font-size:12px;font-weight:700;cursor:pointer}.theme-toggle:hover{color:var(--lime)}

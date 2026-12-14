@@ -3,12 +3,16 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#090d13" />
+  <meta name="theme-color" content="#090d13" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#ecf0f6" media="(prefers-color-scheme: light)" />
   <meta name="description" content="Create and edit funda-cli watches in your browser and download monitor.yaml. Nothing leaves your browser." />
   <title>Watch editor · funda-cli</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="./styles.css" />
   <link rel="stylesheet" href="./watch-editor.css" />
+  <link rel="stylesheet" href="./styles-light.css" media="(prefers-color-scheme: light)" data-light />
+  <link rel="stylesheet" href="./watch-editor-light.css" media="(prefers-color-scheme: light)" data-light />
+  <script src="./theme.js"></script>
   <script src="./wasm_exec.js" defer></script>
   <script src="./watch-editor.js" defer></script>
 </head>
@@ -20,6 +24,7 @@
       <nav class="desktop-nav" aria-label="Main navigation">
         <a href="./#features">Features</a><a href="./#demo">Demo</a><a href="./watch-editor.html" aria-current="page">Watch editor</a><a href="./#install">Get started</a>
       </nav>
+      <button type="button" class="theme-toggle" id="theme-toggle" title="Colour theme">◐ Auto</button>
     </div>
   </header>
   <main class="container we">

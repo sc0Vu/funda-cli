@@ -630,6 +630,25 @@ async function renderApplications(gen) {
 
 window.addEventListener("hashchange", route);
 
+// Theme button: Auto (system) -> Light -> Dark. theme.js applies the
+// saved choice before the page draws.
+const THEMES = ["auto", "light", "dark"];
+const themeButton = document.getElementById("theme-toggle");
+function showTheme() {
+  const t = localStorage.getItem("funda-theme") || "auto";
+  if (t === "auto") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+  if (themeButton) themeButton.textContent = { auto: "◐ Auto", light: "☀ Light", dark: "☾ Dark" }[t];
+}
+if (themeButton) {
+  themeButton.addEventListener("click", () => {
+    const t = localStorage.getItem("funda-theme") || "auto";
+    localStorage.setItem("funda-theme", THEMES[(THEMES.indexOf(t) + 1) % THEMES.length]);
+    showTheme();
+  });
+  showTheme();
+}
+
 // Installable app (PWA): register the service worker. Browsers allow it on
 // localhost and HTTPS only; elsewhere this does nothing.
 if ("serviceWorker" in navigator && (location.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname))) {

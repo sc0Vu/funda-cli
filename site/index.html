@@ -19,7 +19,7 @@
     <div class="container nav-wrap">
       <a class="brand" href="#top" aria-label="funda-cli home"><span class="brand-mark">⌂</span><span>funda<span class="brand-muted">.cli</span></span></a>
       <nav class="desktop-nav" aria-label="Main navigation">
-        <a href="#features">Features</a><a href="#workflow">How it works</a><a href="#demo">Demo</a><a href="#agents">Agents</a><a href="./watch-editor.html">Watch editor</a><a href="#install">Get started</a>
+        <a href="#features">Features</a><a href="#workflow">How it works</a><a href="#web-ui">Web UI</a><a href="#demo">Demo</a><a href="#agents">Agents</a><a href="./watch-editor.html">Watch editor</a><a href="#install">Get started</a>
       </nav>
       <a class="nav-github" href="https://github.com/sc0vu/funda-cli" target="_blank" rel="noopener noreferrer" aria-label="View funda-cli on GitHub">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .9a11.1 11.1 0 0 0-3.51 21.63c.56.1.76-.24.76-.54v-2.1c-3.1.68-3.76-1.32-3.76-1.32-.5-1.28-1.24-1.62-1.24-1.62-1.01-.69.08-.68.08-.68 1.12.08 1.71 1.15 1.71 1.15 1 .1.76 1.83 3.23 1.3.1-.73.39-1.23.71-1.52-2.47-.28-5.06-1.24-5.06-5.49 0-1.21.43-2.2 1.14-2.98-.12-.28-.5-1.41.11-2.94 0 0 .93-.3 3.05 1.14a10.5 10.5 0 0 1 5.55 0c2.12-1.44 3.05-1.14 3.05-1.14.61 1.53.23 2.66.11 2.94.71.78 1.14 1.77 1.14 2.98 0 4.26-2.59 5.2-5.07 5.48.4.35.76 1.02.76 2.06v3.05c0 .3.2.65.77.54A11.1 11.1 0 0 0 12 .9Z"/></svg>
@@ -44,12 +44,14 @@
             <div class="prompt"><span>➜</span> <span class="path">~/funda-cli</span> <strong>funda watch</strong></div>
             <div class="term-muted">Initializing listing monitor...</div>
             <div class="term-line"><span class="term-ok">✓</span> Database connected <span class="term-faint">sqlite</span></div>
-            <div class="term-line"><span class="term-ok">✓</span> Watch rules loaded <span class="term-faint">2 active</span></div>
+            <div class="term-line"><span class="term-ok">✓</span> Watch rules loaded <span class="term-faint">3 active · 1 auto-apply</span></div>
+          <div class="term-line"><span class="term-ok">✓</span> Agent connected <span class="term-faint">desktop · Chrome</span></div>
             <div class="term-line"><span class="term-ok">✓</span> Sources ready <span class="term-faint">Funda · MVGM · Kamernet · Vesteda · HousingAnywhere · Canvas · OurDomain</span></div>
             <div class="term-divider"></div>
             <div class="term-scan"><span class="term-blue">◉</span> Scanning Utrecht rentals <span class="term-faint">just now</span></div>
             <div class="listing"><div class="listing-symbol">⌂</div><div class="listing-main"><strong>New listing discovered</strong><span>Utrecht · Apartment · 62 m²</span></div><div class="listing-price">€1,450<span>/mo</span></div></div>
-            <div class="term-notify"><span>↗</span> Telegram notification queued <span class="term-ok">✓</span></div>
+            <div class="term-notify"><span>↗</span> Telegram notification sent <span class="term-ok">✓</span></div>
+          <div class="term-notify term-apply"><span>✎</span> Viewing request sent automatically <span class="term-faint">MVGM</span> <span class="term-ok">✓</span></div>
             <div class="term-cursor">Monitoring for changes <span class="cursor"></span></div>
           </div>
         </div>
@@ -75,6 +77,24 @@
   }
 ]</pre></article>
       </div>
+    </section>
+    <section class="section container ui-section" id="web-ui">
+      <div class="section-heading"><div class="section-kicker">WEB UI</div><h2>Your search, at a glance<span class="period">.</span></h2>
+        <p><code>funda serve</code> opens a local web UI: listings with filters and a map, every alert, and one-click applying. Install it as a desktop or phone app, or run <code>funda app</code> for its own window.</p></div>
+      <div class="ui-tabs">
+        <input type="radio" name="ui-tab" id="ui-tab-list" checked /><label for="ui-tab-list">Listings</label>
+        <input type="radio" name="ui-tab" id="ui-tab-map" /><label for="ui-tab-map">Map</label>
+        <input type="radio" name="ui-tab" id="ui-tab-detail" /><label for="ui-tab-detail">Listing &amp; apply</label>
+        <input type="radio" name="ui-tab" id="ui-tab-alerts" /><label for="ui-tab-alerts">Alerts &amp; auto-apply</label>
+        <div class="ui-frame">
+          <div class="terminal-top"><div class="traffic"><i></i><i></i><i></i></div><span>funda — 127.0.0.1:8787</span><span class="terminal-icon">⌂</span></div>
+          <img class="ui-shot ui-shot-list" src="./img/ui-list.jpg" width="1600" height="1000" loading="lazy" alt="Listings table with source, address, city, postcode, price, area, energy label, status and an Apply button per row, filters on the left" />
+          <img class="ui-shot ui-shot-map" src="./img/ui-map.jpg" width="1600" height="1000" loading="lazy" alt="Map of Utrecht with a marker for each matching rental" />
+          <img class="ui-shot ui-shot-detail" src="./img/ui-detail.jpg" width="1600" height="1000" loading="lazy" alt="Listing page with details, location map, monitor lifecycle and buttons Apply in Chrome and Apply automatically" />
+          <img class="ui-shot ui-shot-alerts" src="./img/ui-alerts.jpg" width="1600" height="1000" loading="lazy" alt="Alert history: new matches and price drops sent to Telegram, automatic applications marked applied or skipped with the reason" />
+        </div>
+      </div>
+      <p class="ui-note">Screenshots use made-up listings.</p>
     </section>
     <section class="workflow-section" id="workflow"><div class="container workflow-layout"><div><div class="section-kicker">HOW IT WORKS</div><h2>From listing<br/>to <span class="gradient-text">living.</span></h2><p class="workflow-intro">A simple pipeline that keeps your housing search organized while you focus on everything else.</p><a href="#install" class="text-link">Try it yourself <span>↗</span></a></div><div class="steps"><div class="step"><span class="step-number">01</span><div><h3>Discover</h3><p>Find listing references from supported sources.</p></div><span class="step-symbol">⌕</span></div><div class="step"><span class="step-number">02</span><div><h3>Enrich & filter</h3><p>Fetch details and apply your watch rules: cities, postcode ranges, price and size.</p></div><span class="step-symbol">☷</span></div><div class="step"><span class="step-number">03</span><div><h3>Track changes</h3><p>Save lifecycle and notification state locally.</p></div><span class="step-symbol">◷</span></div><div class="step"><span class="step-number">04</span><div><h3>Get notified</h3><p>Receive alerts when a relevant event is detected.</p></div><span class="step-symbol">↗</span></div><div class="step"><span class="step-number">05</span><div><h3>Apply</h3><p>Open the contact form with your message and the details you entered last time filled in, and send it yourself. On MVGM and OurDomain Bullewijk, funda can also send them for you if you turn it on, even from a server: a desktop running <code>funda agent</code> does the sending.</p></div><span class="step-symbol">✎</span></div></div></div></section>
     <section class="section container demo-section" id="demo" aria-labelledby="demo-title"><div class="section-heading"><div class="section-kicker">TRY IT</div><h2 id="demo-title">Run it in your<br/><span>browser.</span></h2><p>The real Go code, compiled to WebAssembly. Runs entirely in your browser on fictional sample data. No network requests.</p></div>
@@ -103,7 +123,7 @@ Oudegracht 12
         </div>
       </div>
     </section>
-    <section class="section container install-section" id="install"><div class="section-heading"><div class="section-kicker">GET STARTED</div><h2>Ready when you are<span class="period">.</span></h2><p>Download a binary, build from source, deploy an always-on watcher with Docker Compose, or hand it to your AI agent.</p></div><div class="install-layout"><div class="install-info"><div class="install-point"><span>01</span><div><strong>Get the binary</strong><p>Download a release for Linux, macOS or Windows, or build from source.</p></div></div><div class="install-point"><span>02</span><div><strong>Configure your watches</strong><p>Set cities, postcode ranges, filters, and notification credentials in JSON or YAML, or build the file in the <a class="text-link" href="./watch-editor.html">watch editor</a> and download it.</p></div></div><div class="install-point"><span>03</span><div><strong>Start monitoring</strong><p>Run on your machine or an always-on Docker host.</p></div></div></div><div class="code-panel"><div class="code-panel-header"><div class="code-tabs" role="tablist" aria-label="Installation method"><button type="button" class="code-tab active" role="tab" aria-selected="true" data-tab="binary">Binary</button><button type="button" class="code-tab" role="tab" aria-selected="false" data-tab="docker">Docker</button><button type="button" class="code-tab" role="tab" aria-selected="false" data-tab="go">Go</button><button type="button" class="code-tab" role="tab" aria-selected="false" data-tab="agent">Agent</button></div><button class="copy-btn" id="copy-command" type="button" aria-label="Copy installation commands">Copy <span>⧉</span></button></div><pre><code id="install-code"><span class="code-comment"># Download the latest release (linux | darwin, amd64 | arm64)</span>
+    <section class="section container install-section" id="install"><div class="section-heading"><div class="section-kicker">GET STARTED</div><h2>Ready when you are<span class="period">.</span></h2><p>Download a binary, build from source, deploy an always-on watcher with Docker Compose, or hand it to your AI agent.</p></div><div class="install-layout"><div class="install-info"><div class="install-point"><span>01</span><div><strong>Get the binary</strong><p>Download a release for Linux, macOS or Windows, the macOS app (<code>Funda_macOS.zip</code>), or build from source.</p></div></div><div class="install-point"><span>02</span><div><strong>Configure your watches</strong><p>Set cities, postcode ranges, filters, and notification credentials in JSON or YAML, or build the file in the <a class="text-link" href="./watch-editor.html">watch editor</a> and download it.</p></div></div><div class="install-point"><span>03</span><div><strong>Start monitoring</strong><p>Run on your machine or an always-on Docker host.</p></div></div></div><div class="code-panel"><div class="code-panel-header"><div class="code-tabs" role="tablist" aria-label="Installation method"><button type="button" class="code-tab active" role="tab" aria-selected="true" data-tab="binary">Binary</button><button type="button" class="code-tab" role="tab" aria-selected="false" data-tab="docker">Docker</button><button type="button" class="code-tab" role="tab" aria-selected="false" data-tab="go">Go</button><button type="button" class="code-tab" role="tab" aria-selected="false" data-tab="agent">Agent</button></div><button class="copy-btn" id="copy-command" type="button" aria-label="Copy installation commands">Copy <span>⧉</span></button></div><pre><code id="install-code"><span class="code-comment"># Download the latest release (linux | darwin, amd64 | arm64)</span>
 base=https://github.com/sc0Vu/funda-cli/releases/latest/download
 curl -fsSLO $base/funda_linux_amd64.tar.gz
 tar -xzf funda_linux_amd64.tar.gz

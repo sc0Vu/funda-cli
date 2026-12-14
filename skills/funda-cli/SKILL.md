@@ -84,6 +84,10 @@ JSON API (no authentication; keep it on localhost). `GET
 `tailscale serve` name for phone access). `funda app [--config FILE]
 [--watch]` opens the same UI in its own Chrome app window, starting a
 server if none runs on `--addr` and stopping it when the window quits.
+`funda service install|status|uninstall [--agent] [--config FILE]
+[--print]` runs `serve --watch` (or `agent`) as a login service (launchd
+on macOS, systemd user unit on Linux), copying the env vars the config
+names into it; install it only when the user asks, after `--print`.
 To write a `monitor.yaml` without editing YAML, point the user to the
 watch editor at https://sc0vu.github.io/funda-cli/watch-editor.html
 (runs in the browser, downloads the file).

@@ -58,6 +58,8 @@ func (a App) Run(ctx context.Context, args []string) error {
 		return runAgent(ctx, args[1:])
 	case "app":
 		return runDesktopApp(ctx, s, args[1:])
+	case "service":
+		return runService(ctx, args[1:])
 	case "view":
 		return runView(ctx, s, args[1:])
 	case "map":
@@ -568,6 +570,7 @@ Commands:
   funda apply remove [--source S] [--site [--force]] ID
   funda agent [--server URL] [--config FILE] [--once]   run automatic applications for a funda serve
   funda app [--config FILE] [--watch]   open the web UI in its own app window
+  funda service install|status|uninstall [--agent]   run the monitor or agent in the background
                                        forget an application; --site also removes it
                                        on the site (MVGM), after asking
   funda apply fields [--host H] [--clear] [--json]

@@ -272,6 +272,33 @@ folder `~/Library/Application Support/funda-cli/` (or `$FUNDA_HOME`): put or
 symlink `funda.db` and `monitor.yaml` there. Logs go to
 `~/Library/Logs/funda-app.log`.
 
+### Run in the background: `funda service`
+
+`funda service install` runs `funda serve --watch` as a background service
+of your user: it starts at login and restarts after a crash. On macOS it
+is a LaunchAgent (`~/Library/LaunchAgents/io.github.sc0vu.funda.plist`,
+logs in `~/Library/Logs/funda.log`); on Linux a systemd user unit
+(`~/.config/systemd/user/funda.service`, logs with `journalctl --user -u
+funda`). `--agent` installs `funda agent` instead (`--server`,
+`--token-env`, `--config` as for the agent).
+
+```sh
+export TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=...   # what the config names
+funda service install --config monitor.yaml --print   # show it, change nothing
+funda service install --config monitor.yaml
+funda service status
+funda service uninstall
+```
+
+Services do not see your shell's environment, so install copies the
+variables the config names (provider credentials, the agent token) and
+`FUNDA_DB` (made absolute; default `./funda.db`) into the service
+definition, readable by you only; `--print` shows it with secrets hidden.
+Reinstall after changing them. It is a user service, not a system one:
+automatic applications need Chrome and your login session. Stop any
+`funda serve --watch` you started by hand first. Not available on
+Windows: use Task Scheduler.
+
 The server is for personal use: it has **no authentication**, so it listens
 on localhost by default and logs a warning if `--addr` is not a loopback
 address. It only answers requests whose `Host` header is a loopback name

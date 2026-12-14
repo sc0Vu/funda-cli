@@ -40,7 +40,8 @@ docker compose down  # data remains on host
 ```
 
 `funda apply` needs Chrome on your own machine and does not run in the
-container. To skip alerts for listings you applied to, run it against the
+container. Neither does a watch's `auto_apply`: in the container each
+attempt fails and the alert says why. To skip alerts for listings you applied to, run it against the
 same database only while the container is stopped, or copy the database back.
 
 The runtime image uses a non-root user. On Linux, if `./data` permissions prevent writes, set ownership or use a suitable bind-mount user mapping. Configuration is read from `./monitor.json`, mounted at `/config/monitor.json`. To use YAML, copy `examples/monitor.yaml` to `./monitor.yaml` and change the volume in `compose.yaml` to `./monitor.yaml:/config/monitor.yaml:ro`; the container picks up `monitor.json`, `monitor.yaml` or `monitor.yml` from `/config` (in that order), or the path in `FUNDA_CONFIG`. Restart the container after edits. Avoid committing `.env` or your database.

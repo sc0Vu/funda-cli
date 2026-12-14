@@ -162,7 +162,7 @@ function watchFilters(w) {
 }
 
 function countBadges(counts) {
-  const kinds = { sent: "good", failed: "bad", pending: "warn", sending: "warn" };
+  const kinds = { sent: "good", failed: "bad", pending: "warn", sending: "warn", skipped: "" };
   const keys = Object.keys(counts).sort();
   if (!keys.length) return badge("no alerts yet");
   return keys.map((k) => [badge(counts[k] + " " + k, kinds[k]), " "]);
@@ -244,10 +244,10 @@ async function renderNotifications(gen, params) {
   const bar = h("div", { class: "toolbar" },
     h("div", { class: "tabs" },
       select("watch", [["", "All watches"], ...list.watches.map((w) => [w.name, w.name])]),
-      select("status", [["", "Any status"], ["sent", "Sent"], ["failed", "Failed"], ["pending", "Pending"], ["sending", "Sending"]])),
+      select("status", [["", "Any status"], ["sent", "Sent"], ["failed", "Failed"], ["pending", "Pending"], ["sending", "Sending"], ["skipped", "Skipped"]])),
     h("span", { class: "muted" }, page.items.length ? `Showing ${page.offset + 1}–${page.offset + page.items.length}` : ""));
   if (!page.items.length) return app.replaceChildren(bar, h("div", { class: "empty" }, "No alerts yet."));
-  const kinds = { sent: "good", failed: "bad", pending: "warn", sending: "warn" };
+  const kinds = { sent: "good", failed: "bad", pending: "warn", sending: "warn", skipped: "" };
   const rows = page.items.map((j) => h("tr", {},
     h("td", {}, fmtDate(j.created_at)),
     h("td", {}, j.watch),

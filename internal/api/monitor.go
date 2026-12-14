@@ -191,9 +191,9 @@ func (srv Server) listNotifications(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
 	q := store.NotificationQuery{Watch: v.Get("watch"), Status: v.Get("status"), Limit: defaultLimit}
 	switch q.Status {
-	case "", "pending", "sending", "sent", "failed":
+	case "", "pending", "sending", "sent", "failed", "skipped":
 	default:
-		writeError(w, http.StatusBadRequest, "status must be pending, sending, sent or failed")
+		writeError(w, http.StatusBadRequest, "status must be pending, sending, sent, failed or skipped")
 		return
 	}
 	var err error

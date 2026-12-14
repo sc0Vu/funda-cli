@@ -1020,6 +1020,14 @@ func (s *Store) ClaimJob(ctx context.Context, watch, source, id, provider string
 	n, err := res.RowsAffected()
 	return n == 1, err
 }
+
+// SkipJob ends a job for good: status "skipped" is never claimed again.
+// reason says why (e.g. an automatic application the site will not take).
+func (s *Store) SkipJob(ctx context.Context, watch, source, id, provider string, gen int, eventType, eventKey string, reason error) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE notification_jobs SET status='skipped',attempts=attempts+1,last_error=?,next_attempt_at=NULL,claimed_until=NULL WHERE watch_name=? AND source=? AND listing_id=? AND provider=? AND generation=? AND event_type=? AND event_key=?`, reason.Error(), watch, source, id, provider, gen, eventType, eventKey)
+	return err
+}
+
 func (s *Store) CompleteJob(ctx context.Context, watch, source, id, provider string, gen int, eventType, eventKey string, sendErr error) error {
 	status, msg := "sent", ""
 	var next any

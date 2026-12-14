@@ -224,6 +224,16 @@ func TestAutoApply(t *testing.T) {
 		t.Errorf("refused: %v", err)
 	}
 
+	for _, err := range []error{PopularError{}, RefusedError{}, FullError{}, ErrAlreadyRequested} {
+		var p interface{ Permanent() bool }
+		if !errors.As(err, &p) || !p.Permanent() {
+			t.Errorf("%T not permanent", err)
+		}
+	}
+	if errors.As(ErrSlotsFull, new(interface{ Permanent() bool })) {
+		t.Error("ErrSlotsFull must stay retryable")
+	}
+
 	stuck := &fakeSite{stuckAt: "documenten"}
 	_, err = AutoApply(ctx, testListing, false, time.Hour, stuck.nav, stuck.run, noLog)
 	if err == nil || !strings.Contains(err.Error(), "documenten needs your input: This field is required") || stuck.sent {

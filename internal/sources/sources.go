@@ -7,6 +7,7 @@ package sources
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -183,6 +184,14 @@ type AutoApplier interface {
 	// and removes nothing.
 	AutoApply(ctx context.Context, listing string, dryRun bool, grace time.Duration, nav func(string) error,
 		run func(string) (string, error), log func(string, ...any)) (removed []string, sent bool, err error)
+}
+
+// Permanent reports whether err says retrying cannot help (the listing is
+// too popular, the site refuses requests for it, ...): errors from
+// AutoApply mark this with a Permanent() bool method.
+func Permanent(err error) bool {
+	var p interface{ Permanent() bool }
+	return errors.As(err, &p) && p.Permanent()
 }
 
 func (MVGM) AutoApply(ctx context.Context, listing string, dryRun bool, grace time.Duration, nav func(string) error,

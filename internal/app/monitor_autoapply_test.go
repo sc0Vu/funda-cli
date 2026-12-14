@@ -111,3 +111,27 @@ func TestMonitorAutoApplyOffWithNoNotify(t *testing.T) {
 		t.Errorf("--no-notify: calls %v, alerts %q", src.calls, sent)
 	}
 }
+
+type permanentErr struct{}
+
+func (permanentErr) Error() string   { return "mvgm: skipped, too many viewing requests" }
+func (permanentErr) Permanent() bool { return true }
+
+// A permanent outcome (popular, refused, ...) is skipped for good: one
+// attempt, a "Not applied automatically" line, no retry even when due.
+func TestMonitorAutoApplySkipsPermanent(t *testing.T) {
+	src := &autoSource{fakeSource: &fakeSource{key: "fakeautoskip", cityScoped: true}, err: permanentErr{}}
+	s, sent := autoCheck(t, src, false, 1)
+	if len(sent) != 1 || !strings.Contains(sent[0], "⏭ Not applied automatically: mvgm: skipped, too many viewing requests") || strings.Contains(sent[0], "failed") {
+		t.Fatalf("alerts: %q", sent)
+	}
+	ctx := context.Background()
+	claimed, err := s.ClaimJob(ctx, "w", "fakeautoskip", "utrecht-1", autoApplyJob, 0, "auto_apply", "0")
+	if err != nil || claimed {
+		t.Errorf("skipped job claimable: %v %v", claimed, err)
+	}
+	page, err := s.NotificationJobs(ctx, store.NotificationQuery{Status: "skipped", Limit: 10})
+	if err != nil || len(page) != 1 || page[0].Provider != autoApplyJob {
+		t.Errorf("skipped jobs: %+v %v", page, err)
+	}
+}

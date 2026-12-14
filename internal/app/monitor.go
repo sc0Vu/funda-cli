@@ -483,11 +483,20 @@ func monitorAutoApply(ctx context.Context, s *store.Store, watch string, l model
 	if applyErr == nil && !sent {
 		applyErr = errors.New("not sent")
 	}
-	if err := s.CompleteJob(context.WithoutCancel(ctx), watch, l.Source, l.ID, autoApplyJob, generation, "auto_apply", key, applyErr); err != nil {
+	permanent := applyErr != nil && sources.Permanent(applyErr)
+	finish := s.CompleteJob
+	if permanent {
+		finish = s.SkipJob
+	}
+	if err := finish(context.WithoutCancel(ctx), watch, l.Source, l.ID, autoApplyJob, generation, "auto_apply", key, applyErr); err != nil {
 		return false, "", err
 	}
 	if len(removed) > 0 {
 		note = fmt.Sprintf("🗑 Removed %d request(s) on %s that could no longer get a viewing.\n", len(removed), l.Source)
+	}
+	if permanent {
+		log.Info("automatic application skipped", "watch", watch, "listing", l.Source+"/"+l.ID, "reason", applyErr)
+		return false, note + "⏭ Not applied automatically: " + applyErr.Error() + "\n", nil
 	}
 	if applyErr != nil {
 		log.Warn("automatic application failed", "watch", watch, "listing", l.Source+"/"+l.ID, "err", applyErr)

@@ -164,6 +164,8 @@ type formState struct {
 // now (rented subject to conditions, withdrawn, ...).
 type RefusedError struct{ Message string }
 
+func (RefusedError) Permanent() bool { return true }
+
 func (e RefusedError) Error() string { return "mvgm: viewing request not possible: " + e.Message }
 
 func readForm(ctx context.Context, run func(string) (string, error)) (formState, error) {
@@ -262,11 +264,18 @@ func indexOf(list []string, s string) int {
 var ErrSlotsFull = errors.New("mvgm: 5 viewing requests are open and none has a finished draw; free one at " + ManageURL)
 
 // ErrAlreadyRequested: the account already has an open request for it.
-var ErrAlreadyRequested = errors.New("mvgm: you already requested a viewing of this listing")
+var ErrAlreadyRequested error = permanentError{"mvgm: you already requested a viewing of this listing"}
+
+type permanentError struct{ msg string }
+
+func (e permanentError) Error() string   { return e.msg }
+func (e permanentError) Permanent() bool { return true }
 
 // FullError: the listing has no viewings left; MVGM only registers
 // interest. Sending the form again changes nothing.
 type FullError struct{ Status string }
+
+func (FullError) Permanent() bool { return true }
 
 func (e FullError) Error() string {
 	return "mvgm: no viewings possible for this listing; MVGM registered your interest only (" + e.Status + ")"
@@ -276,6 +285,9 @@ func (e FullError) Error() string {
 // ("This house has many viewing requests. Increase you chance by
 // selecting a different property."). AutoApply skips such listings.
 type PopularError struct{ Message string }
+
+// Permanent marks outcomes that retrying does not change.
+func (PopularError) Permanent() bool { return true }
 
 func (e PopularError) Error() string { return "mvgm: skipped, too many viewing requests: " + e.Message }
 

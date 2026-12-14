@@ -265,7 +265,7 @@ these actions (`403`).
 | `GET /api/v1/cities` | Cities with their number of known listings. |
 | `GET /api/v1/watches` | `{"configured", "config_path", "watches": [...]}`: each watch's filters, providers (name and type only), whether it is initialized, and alert counts by status. |
 | `GET /api/v1/watches/{name}/matches` | Active listings that pass the watch's filters now, with `baseline`, `applied_at` and `last_notified_at`, cheapest first: `{"watch", "items", "total", "truncated"}`. At most the 1000 cheapest across all the watch's cities are returned; `total` counts all matches and `truncated` says if more exist. |
-| `GET /api/v1/notifications` | Alert history, newest first: `watch`, `provider`, `event_type` (`new_match`, `reopened`, `price_drop`), `status`, `attempts`, `last_error` and the listing. Query parameters: `watch`, `status` (`pending`, `sending`, `sent`, `failed`), `limit`, `offset`. |
+| `GET /api/v1/notifications` | Alert history, newest first: `watch`, `provider`, `event_type` (`new_match`, `reopened`, `price_drop`), `status`, `attempts`, `last_error` and the listing. Query parameters: `watch`, `status` (`pending`, `sending`, `sent`, `failed`, `skipped`), `limit`, `offset`. |
 | `GET /api/v1/monitor` | Config, check lock, last heartbeat (`FUNDA_HEALTH_FILE`), and with `--watch` the loop's last and next check. |
 | `GET /api/v1/applications` | `{"items", "limits", "available"}`: recorded applications (same fields as `funda apply list --json`) and, per capped source, `max`, `open`, `manage_url`, `keep_hint`, `reached`. |
 | `POST /api/v1/apply/{source}/{id}` | Opens the prefilled form in Chrome; returns `target`, `message` and `limit`. One Chrome window at a time (`409` when busy). |

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"mime"
 	"net"
 	"net/http"
 	"strconv"
@@ -28,6 +29,11 @@ import (
 
 //go:embed ui
 var uiFiles embed.FS
+
+func init() {
+	// Not in Go's built-in table; browsers want it for installable apps.
+	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
+}
 
 const (
 	defaultLimit = 50

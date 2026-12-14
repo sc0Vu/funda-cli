@@ -321,8 +321,9 @@ async function drawMonitor(gen) {
 }
 
 async function renderList(gen, params) {
-  if (!sourcesCache) {
-    const [sources, cities] = await Promise.all([api("sources"), api("cities")]);
+  // Each cache loads on its own: other pages fill sourcesCache only.
+  if (!sourcesCache || !citiesCache) {
+    const [sources, cities] = await Promise.all([sourcesCache || api("sources"), citiesCache || api("cities")]);
     [sourcesCache, citiesCache] = [sources, cities];
     if (stale(gen)) return;
   }
@@ -608,4 +609,10 @@ async function renderApplications(gen) {
 }
 
 window.addEventListener("hashchange", route);
+
+// Installable app (PWA): register the service worker. Browsers allow it on
+// localhost and HTTPS only; elsewhere this does nothing.
+if ("serviceWorker" in navigator && (location.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname))) {
+  navigator.serviceWorker.register("/service-worker.js").catch(() => {});
+}
 route();

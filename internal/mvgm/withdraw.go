@@ -43,9 +43,23 @@ func findJS(hash string) string {
 	return `(() => {
   const login = !!document.querySelector('form#frmLogin, input[name=txtWachtwoord]');
   const ready = document.readyState === 'complete';
+  // cardOf: the request card around a trash link: its list item, or else
+  // the largest ancestor holding this trash link only, below <body>.
+  // Never the page itself: it holds the status legend (#mdlHomeSteps) and
+  // other listings' links.
+  const cardOf = a => {
+    const li = a.closest('li.list-group-item, .list-group-item');
+    if (li) return li;
+    let c = a;
+    while (c.parentElement && c.parentElement !== document.body && !c.parentElement.querySelector('#mdlHomeSteps') &&
+      c.parentElement.querySelectorAll('a[data-postrequest="verwijderkandidatuur"]').length === 1) c = c.parentElement;
+    return c === a ? null : c;
+  };
   for (const a of document.querySelectorAll('a[data-postrequest="verwijderkandidatuur"]')) {
-    let card = a;
-    while (card.parentElement && !card.querySelector('a[href*="/object/` + hash + `"]')) card = card.parentElement;
+    // Walking up until the object link appears would reach the list and
+    // match another listing's trash link: stay inside the card.
+    const card = cardOf(a);
+    if (!card) continue;
     if (!card.querySelector('a[href*="/object/` + hash + `"]')) continue;
     const text = card.innerText.replace(/\s+/g, ' ');
     return JSON.stringify({ found: true, label: (a.getAttribute('aria-label') || '').trim(), uuid: a.dataset.uuid || '',

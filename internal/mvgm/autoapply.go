@@ -49,13 +49,23 @@ func (r Req) Lost(now time.Time, grace time.Duration) bool {
 const requestsJS = `(() => {
   const login = !!document.querySelector('form#frmLogin, input[name=txtWachtwoord]');
   const out = [];
+  // cardOf: the request card around a trash link: its list item, or else
+  // the largest ancestor holding this trash link only, below <body>.
+  // Never the page itself: it holds the status legend (#mdlHomeSteps) and
+  // other listings' links.
+  const cardOf = a => {
+    const li = a.closest('li.list-group-item, .list-group-item');
+    if (li) return li;
+    let c = a;
+    while (c.parentElement && c.parentElement !== document.body && !c.parentElement.querySelector('#mdlHomeSteps') &&
+      c.parentElement.querySelectorAll('a[data-postrequest="verwijderkandidatuur"]').length === 1) c = c.parentElement;
+    return c === a ? null : c;
+  };
   for (const a of document.querySelectorAll('a[data-postrequest="verwijderkandidatuur"]')) {
-    // The card: the largest ancestor holding this trash link only; it
-    // contains the object link, the status dot and the draw text.
-    let card = a;
-    while (card.parentElement && card.parentElement.querySelectorAll('a[data-postrequest="verwijderkandidatuur"]').length === 1) card = card.parentElement;
+    const card = cardOf(a);
+    if (!card) continue;
     const obj = card.querySelector('a[href*="/object/"]');
-    const dot = card.querySelector('[class*="bg-status-"]');
+    const dot = card.querySelector('.status-dot[class*="bg-status-"]');
     const stage = dot ? ([...dot.classList].find(c => c.startsWith('bg-status-')) || '').slice(10) : '';
     const m = card.innerText.replace(/\s+/g, ' ').match(/closes at (\d{1,2}:\d{2} \d{1,2}-\d{1,2})|sluit (?:om|op) (\d{1,2}:\d{2} \d{1,2}-\d{1,2})/i);
     out.push({ hash: (obj && (obj.getAttribute('href').match(/([0-9a-f]{32})/) || [])[1]) || '', uuid: a.dataset.uuid || '',

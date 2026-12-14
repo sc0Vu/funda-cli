@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -228,5 +229,32 @@ func TestAgentOfflineAlert(t *testing.T) {
 	}
 	if err := checkAgentOnline(ctx, s, c, later); err != nil || len(*sent) != 3 || !strings.Contains((*sent)[2], "has not checked in (since ") {
 		t.Fatalf("second outage: %v %q", err, *sent)
+	}
+}
+
+func TestAgentReportRetries(t *testing.T) {
+	var calls int
+	codes := []int{http.StatusInternalServerError, http.StatusServiceUnavailable, http.StatusOK}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		code := codes[min(calls, len(codes)-1)]
+		calls++
+		w.WriteHeader(code)
+		_, _ = w.Write([]byte(`{"error":"database is locked"}`))
+	}))
+	defer srv.Close()
+	c := agentClient{base: srv.URL, token: "t", http: srv.Client()}
+	waits := []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	if err := c.reportRetry(context.Background(), 1, api.AgentResult{Status: "sent"}, waits); err != nil || calls != 3 {
+		t.Fatalf("err %v after %d calls", err, calls)
+	}
+	// A 4xx answer is final: no retry.
+	calls, codes = 0, []int{http.StatusConflict}
+	if err := c.reportRetry(context.Background(), 1, api.AgentResult{Status: "sent"}, waits); err == nil || calls != 1 {
+		t.Fatalf("err %v after %d calls", err, calls)
+	}
+	// Retries stop when the waits run out.
+	calls, codes = 0, []int{http.StatusInternalServerError}
+	if err := c.reportRetry(context.Background(), 1, api.AgentResult{Status: "sent"}, waits[:1]); err == nil || calls != 2 {
+		t.Fatalf("err %v after %d calls", err, calls)
 	}
 }

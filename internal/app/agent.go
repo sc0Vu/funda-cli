@@ -142,7 +142,7 @@ func runAgent(ctx context.Context, args []string) error {
 		case ctx.Err() != nil:
 			return nil
 		case err != nil:
-			log.Warn("agent: no connection to the server; retrying in 15s", "err", err)
+			log.Warn("agent: could not get work from the server; retrying in 15s", "err", err)
 			if !sleepCtx(ctx, 15*time.Second) {
 				return nil
 			}
@@ -152,7 +152,7 @@ func runAgent(ctx context.Context, args []string) error {
 		}
 		r := agentRun(ctx, who, job, *grace)
 		fmt.Printf("%s %s/%s: %s %s\n", time.Now().Format("2006-01-02 15:04"), job.Source, job.ListingID, r.Status, r.Error)
-		if err := c.report(context.WithoutCancel(ctx), job.ID, r); err != nil {
+		if err := c.reportRetry(context.WithoutCancel(ctx), job.ID, r, agentReportWaits); err != nil {
 			log.Error("agent: could not report the result; the server hands the job out again after its lease", "job", job.ID, "err", err)
 		}
 		if *once {
@@ -226,10 +226,38 @@ func (c agentClient) report(ctx context.Context, id int64, r api.AgentResult) er
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("server answered %s: %s", res.Status, readError(res.Body))
+		err := fmt.Errorf("server answered %s: %s", res.Status, readError(res.Body))
+		if res.StatusCode < 500 {
+			return finalError{err}
+		}
+		return err
 	}
 	return nil
 }
+
+// agentReportWaits are the pauses between report tries: about 5 minutes
+// in all, inside the 10-minute lease. Losing a report would hand the job
+// out again and could apply twice.
+var agentReportWaits = []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, time.Minute, time.Minute, time.Minute, time.Minute}
+
+// reportRetry reports a result, retrying network errors and 5xx answers
+// (such as a busy database). A 4xx answer is final.
+func (c agentClient) reportRetry(ctx context.Context, id int64, r api.AgentResult, waits []time.Duration) error {
+	for i := 0; ; i++ {
+		err := c.report(ctx, id, r)
+		var final finalError
+		if err == nil || errors.As(err, &final) || i >= len(waits) {
+			return err
+		}
+		logging.From(ctx).Warn("agent: report failed; retrying", "job", id, "in", waits[i], "err", err)
+		if !sleepCtx(ctx, waits[i]) {
+			return err
+		}
+	}
+}
+
+// finalError is a server answer that retrying cannot change.
+type finalError struct{ error }
 
 func readError(r io.Reader) string {
 	var e struct {

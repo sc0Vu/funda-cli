@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/sc0vu/funda-cli/internal/model"
 )
 
 func TestAgentJobQueue(t *testing.T) {
@@ -94,5 +96,45 @@ func TestAgentHeartbeat(t *testing.T) {
 	}
 	if st, _ = s.AgentStatus(ctx); st.Waiting != 0 {
 		t.Errorf("given-up job still waiting: %+v", st)
+	}
+}
+
+// A big sync must not hold the write lock so long that another
+// connection's write fails with SQLITE_BUSY.
+func TestUpsertRefsLetsOtherWritersIn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "busy.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	other, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	refs := make([]model.ListingRef, 3*upsertRefsBatch+7)
+	for i := range refs {
+		id := strconv.Itoa(i)
+		refs[i] = model.ListingRef{Source: "funda", ID: id, URL: "https://example.org/" + id, City: "utrecht", TransactionType: "rent", FirstSeenAt: now, LastSeenAt: now}
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.UpsertRefs(ctx, refs) }()
+	for i := 0; i < 20; i++ {
+		if err := other.TouchAgent(ctx); err != nil {
+			t.Fatalf("write during sync: %v", err)
+		}
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM listing_refs`).Scan(&n); err != nil || n != len(refs) {
+		t.Fatalf("count %d err %v", n, err)
+	}
+	if err := s.UpsertRefs(ctx, []model.ListingRef{{ID: "x"}}); err == nil {
+		t.Error("empty source accepted")
 	}
 }

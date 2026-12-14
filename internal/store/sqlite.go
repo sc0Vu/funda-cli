@@ -33,7 +33,7 @@ func dsn(path string) string {
 	if strings.Contains(path, "?") {
 		sep = "&"
 	}
-	return path + sep + "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+	return path + sep + "_pragma=busy_timeout(30000)&_pragma=foreign_keys(1)"
 }
 
 func Open(path string) (*Store, error) {
@@ -333,7 +333,31 @@ func (s *Store) columnExists(table, column string) (bool, error) {
 	return false, rows.Err()
 }
 
+// upsertRefsBatch is how many refs one transaction writes. A Funda sync
+// has ~160k refs; in one transaction that held the write lock for 20-50s
+// and other writers (the agent API, the monitor) failed with SQLITE_BUSY.
+const upsertRefsBatch = 500
+
+// UpsertRefs saves discovered refs in short transactions, so other writers
+// get the lock in between. Refs are independent; a failure leaves the
+// earlier batches saved, which a later sync repeats harmlessly.
 func (s *Store) UpsertRefs(ctx context.Context, refs []model.ListingRef) error {
+	for _, r := range refs {
+		if r.Source == "" {
+			return fmt.Errorf("listing ref %q has empty source", r.ID)
+		}
+	}
+	for len(refs) > 0 {
+		n := min(len(refs), upsertRefsBatch)
+		if err := s.upsertRefs(ctx, refs[:n]); err != nil {
+			return err
+		}
+		refs = refs[n:]
+	}
+	return nil
+}
+
+func (s *Store) upsertRefs(ctx context.Context, refs []model.ListingRef) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -350,9 +374,6 @@ ON CONFLICT(source,id) DO UPDATE SET
 	}
 	defer stmt.Close()
 	for _, r := range refs {
-		if r.Source == "" {
-			return fmt.Errorf("listing ref %q has empty source", r.ID)
-		}
 		if _, err := stmt.ExecContext(ctx, r.Source, r.ID, r.URL, r.City, r.TransactionType, r.LastMod,
 			r.FirstSeenAt.Format(time.RFC3339), r.LastSeenAt.Format(time.RFC3339)); err != nil {
 			return err

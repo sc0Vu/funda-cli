@@ -215,8 +215,15 @@ function eventLabel(j) {
     const [from, to] = j.event_key.split("-to-").map(Number);
     return "price drop " + fmtPrice(from) + " → " + fmtPrice(to);
   }
-  return j.event_type.replace("_", " ");
+  return EVENT_LABELS[j.event_type] || j.event_type.replaceAll("_", " ");
 }
+
+const EVENT_LABELS = { new_match: "new match", reopened: "back on the market", auto_applied: "applied automatically", auto_apply: "auto-apply attempt" };
+
+// Auto-apply attempts are tracked as jobs of the "auto_apply" provider:
+// show them as funda's own action, with "applied" for success.
+const isAutoJob = (j) => j.provider === "auto_apply";
+const jobStatus = (j) => (isAutoJob(j) ? { sent: "applied", sending: "applying" }[j.status] || j.status : j.status);
 
 async function renderNotifications(gen, params) {
   app.replaceChildren(h("div", { class: "empty" }, "Loading…"));
@@ -244,11 +251,11 @@ async function renderNotifications(gen, params) {
   const rows = page.items.map((j) => h("tr", {},
     h("td", {}, fmtDate(j.created_at)),
     h("td", {}, j.watch),
-    h("td", {}, j.provider),
+    h("td", {}, isAutoJob(j) ? h("span", { class: "muted" }, "funda (auto-apply)") : j.provider),
     h("td", {}, eventLabel(j)),
     h("td", { class: "addr" }, h("a", { href: detailHref({ source: j.source, id: j.listing_id }) }, j.address || j.listing_id), " ", h("span", { class: "muted" }, j.city)),
     h("td", { class: "num" }, fmtPrice(j.price)),
-    h("td", {}, badge(j.status, kinds[j.status])),
+    h("td", {}, badge(jobStatus(j), kinds[j.status])),
     h("td", { class: "num" }, j.attempts),
     h("td", { class: "err", title: j.last_error || "" }, j.last_error || "")));
   const goto = (off) => () => { const next = new URLSearchParams(params); next.set("offset", String(off)); setParams(next); };
@@ -483,7 +490,7 @@ function applyPanel(l, src) {
       try { await post(`applications/${encodeURIComponent(l.source)}/${encodeURIComponent(l.id)}`, undefined, "DELETE"); reload(); } catch (e) { idle(forget); fail(e); }
     } }, "Forget application");
     const remove = src.withdraw && h("button", { class: "danger", onclick: () => withdraw(l, remove, box, reload) }, "Remove on " + l.source + "…");
-    show(h("p", {}, badge("Applied " + fmtDate(l.applied_at), "ok")), h("div", { class: "row" }, remove, forget));
+    show(h("p", {}, badge("Applied " + fmtDate(l.applied_at), "good")), h("div", { class: "row" }, remove, forget));
     return box;
   }
   if (!l.contact_url && !l.url) return box;

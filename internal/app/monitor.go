@@ -377,7 +377,7 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 						details = &d
 					}
 					message := note + alert.Format(w.Name, eventType, eventKey, l, details)
-					sendErr := monitor.Send(ctx, c.Providers[name], message)
+					sendErr := sendNotification(ctx, c.Providers[name], message)
 					// Record the outcome even if Ctrl+C arrived during Send:
 					// a job left "sending" would be resent after 3 minutes.
 					if err := s.CompleteJob(context.WithoutCancel(ctx), w.Name, l.Source, l.ID, name, generation, eventType, eventKey, sendErr); err != nil {
@@ -452,6 +452,9 @@ func writeMonitorHeartbeat(path string) error {
 	}
 	return nil
 }
+
+// sendNotification sends an alert; tests replace it.
+var sendNotification = monitor.Send
 
 // autoApplyJob is the notification_jobs provider name under which
 // automatic applications are tracked: one job per watch, listing and

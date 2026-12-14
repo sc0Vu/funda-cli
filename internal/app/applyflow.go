@@ -370,17 +370,11 @@ func autoApply(ctx context.Context, s *store.Store, l model.Listing, dryRun bool
 	if !ok {
 		return false, nil, fmt.Errorf("%s: automatic applications are not supported", l.Source)
 	}
-	profile, err := apply.ProfileDir()
+	nav, run, closeBrowser, err := openAutoBrowser(ctx)
 	if err != nil {
 		return false, nil, err
 	}
-	sess, err := browser.Open(ctx, "about:blank", profile, browser.Options{})
-	if err != nil {
-		return false, nil, err
-	}
-	defer sess.Close()
-	nav := func(u string) error { _, err := chromedp.Run(sess.Context(), chromedp.Navigate(u)); return err }
-	run := func(js string) (string, error) { return chromedp.Run(sess.Context(), chromedp.Evaluate[string](js)) }
+	defer closeBrowser()
 	log := logging.From(ctx)
 	removed, sent, err = aa.AutoApply(ctx, l.URL, dryRun, grace, nav, run, func(msg string, args ...any) {
 		log.Info(msg, append([]any{"source", l.Source, "listing", l.ID}, args...)...)
@@ -393,6 +387,22 @@ func autoApply(ctx context.Context, s *store.Store, l model.Listing, dryRun bool
 	}
 	_, err = recordApplication(ctx, s, l.Source, l.ID, nil)
 	return true, removed, err
+}
+
+// openAutoBrowser opens apply's Chrome profile for autoApply: nav opens a
+// URL, run evaluates JavaScript. Tests replace it.
+var openAutoBrowser = func(ctx context.Context) (nav func(string) error, run func(string) (string, error), closeFn func(), err error) {
+	profile, err := apply.ProfileDir()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	sess, err := browser.Open(ctx, "about:blank", profile, browser.Options{})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	nav = func(u string) error { _, err := chromedp.Run(sess.Context(), chromedp.Navigate(u)); return err }
+	run = func(js string) (string, error) { return chromedp.Run(sess.Context(), chromedp.Evaluate[string](js)) }
+	return nav, run, func() { sess.Close() }, nil
 }
 
 // forgetRemoved forgets the recorded applications whose listing ID or URL

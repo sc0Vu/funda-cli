@@ -148,7 +148,8 @@ In the monitor, `auto_apply: true` on an MVGM watch does this for each
 new or reopened match. The match's alert becomes "Applied automatically"
 on success. On failure, the alert says why, and funda tries again with
 the alert backoff, at most 5 times. Attempts show in the alert history
-as provider `auto_apply`. `--no-notify` turns it off. The monitor needs
+as provider `auto_apply` (in the web UI's Alerts page: "funda
+(auto-apply)", status "applied" or "failed" with the reason). `--no-notify` turns it off. The monitor needs
 a desktop with Chrome and your login in apply's Chrome profile, so this
 does not work in the Docker image. The web UI has an **Apply
 automatically** button on MVGM listings.

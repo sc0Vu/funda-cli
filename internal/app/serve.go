@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +26,7 @@ func runServe(ctx context.Context, s *store.Store, args []string) error {
 	addr := fs.String("addr", defaultServeAddr, "address to listen on; the server has no authentication, so keep it on localhost")
 	path := fs.String("config", monitor.DefaultPath(), "monitor config for watches (JSON or YAML; default $FUNDA_CONFIG or ./monitor.{json,yaml,yml}); optional unless --watch")
 	watch := fs.Bool("watch", false, "also run the monitor loop, like funda watch")
+	allow := fs.String("allow-host", "", "extra Host names to accept, comma separated (e.g. your-mac.tailnet.ts.net behind tailscale serve)")
 	noNotify := fs.Bool("no-notify", false, "with --watch: fetch and enrich without sending alerts")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -68,6 +70,11 @@ func runServe(ctx context.Context, s *store.Store, args []string) error {
 	if !isLoopback(ln.Addr()) {
 		log.Warn("serving on a non-loopback address without authentication: anyone who can reach it can read your listings", "addr", ln.Addr().String())
 		srv.AllowedHosts = allowedHosts(*addr)
+	}
+	for _, h := range strings.Split(*allow, ",") {
+		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
+			srv.AllowedHosts = append(srv.AllowedHosts, h)
+		}
 	}
 
 	var loop func(context.Context)

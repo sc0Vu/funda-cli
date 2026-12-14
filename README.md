@@ -238,6 +238,31 @@ monitor's state. `--watch` runs the same loop as `funda watch` inside the
 server (`--no-notify` turns alerts off); without it, run `funda watch`
 separately: SQLite and the check lock handle both at once.
 
+### Desktop and phone app
+
+`funda app` opens the UI in its own Chrome (or Chromium, Edge) app window,
+with no tabs or address bar. It reuses a funda server already running on
+`--addr`, or starts one (`--config`, `--watch` as for `serve`) and stops it
+when you quit the window. The window has its own Chrome profile, so it never
+blocks **Apply in Chrome** or an agent. Set `FUNDA_CHROME` if Chrome is not
+found.
+
+```bash
+./funda app --config monitor.yaml --watch
+```
+
+The UI is also an installable web app: in Chrome or Edge, use **Install** in
+the address bar for a window and Dock or Start-menu icon. On a phone, reach
+your computer over Tailscale (`tailscale serve 8787` gives an HTTPS name),
+start the server with `--allow-host your-mac.tailnet.ts.net`, and use **Add
+to Home Screen**. The server has no login: never expose it to the internet.
+
+On macOS, `make app` builds `dist/Funda.app` (universal binary, unsigned:
+right-click, **Open** the first time). It runs `funda app` with the data
+folder `~/Library/Application Support/funda-cli/` (or `$FUNDA_HOME`): put or
+symlink `funda.db` and `monitor.yaml` there. Logs go to
+`~/Library/Logs/funda-app.log`.
+
 The server is for personal use: it has **no authentication**, so it listens
 on localhost by default and logs a warning if `--addr` is not a loopback
 address. It only answers requests whose `Host` header is a loopback name

@@ -148,3 +148,22 @@ func TestNotify(t *testing.T) {
 		t.Errorf("not found = %q", got)
 	}
 }
+
+func TestConfigToJSON(t *testing.T) {
+	got := ConfigToJSON("watches:\n  - name: a\n    source: mvgm\n    max_price: 1600\n")
+	if got != `{"value":{"watches":[{"max_price":1600,"name":"a","source":"mvgm"}]}}` {
+		t.Errorf("got %s", got)
+	}
+	if got := ConfigToJSON("watches: [\n"); !strings.Contains(got, `"error"`) {
+		t.Errorf("bad YAML accepted: %s", got)
+	}
+}
+
+func TestPostcodes(t *testing.T) {
+	if got := Postcodes("3511 ab, 1181-1189"); got != `{"value":["3511AB","1181-1189"]}` {
+		t.Errorf("got %s", got)
+	}
+	if got := Postcodes("hello"); !strings.Contains(got, `"error"`) {
+		t.Errorf("bad postcode accepted: %s", got)
+	}
+}

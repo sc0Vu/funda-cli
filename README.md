@@ -390,7 +390,10 @@ The `check` and `watch` commands fetch/sync source listings, refresh missing or 
 property details, match configured watches and deliver notifications. They use the
 same SQLite database as the existing CLI. Configuration is JSON or YAML,
 chosen by file extension (`.yaml`/`.yml` is YAML, anything else JSON); see
-`examples/monitor.json` and `examples/monitor.yaml`. Without `--config`, commands use
+`examples/monitor.json` and `examples/monitor.yaml`. The site's
+[watch editor](https://sc0vu.github.io/funda-cli/watch-editor.html) builds
+and edits the file in your browser (nothing is uploaded) and downloads
+`monitor.yaml`. Without `--config`, commands use
 `$FUNDA_CONFIG`, or else the first of `monitor.json`, `monitor.yaml`,
 `monitor.yml` found in the current directory. Environment variables hold credentials; do not store
 Telegram bot tokens in the config file.

@@ -231,6 +231,9 @@ type MonitorStatus struct {
 	HeartbeatAt string          `json:"heartbeat_at,omitempty"`
 	// InProcess is set when this server runs the watch loop (serve --watch).
 	InProcess *MonitorRun `json:"in_process,omitempty"`
+	// Agent is set when this server hands automatic applications to
+	// funda agent processes.
+	Agent *store.AgentStatus `json:"agent,omitempty"`
 }
 
 func (srv Server) monitorStatus(w http.ResponseWriter, r *http.Request) {
@@ -250,6 +253,14 @@ func (srv Server) monitorStatus(w http.ResponseWriter, r *http.Request) {
 				out.HeartbeatAt = t.UTC().Format(time.RFC3339)
 			}
 		}
+	}
+	if srv.Agents != nil {
+		st, err := srv.Store.AgentStatus(r.Context())
+		if err != nil {
+			srv.internalError(w, r, err)
+			return
+		}
+		out.Agent = &st
 	}
 	if srv.Monitor != nil {
 		run := srv.Monitor()

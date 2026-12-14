@@ -28,11 +28,15 @@ names. Examples: `examples/monitor.json`, `examples/monitor.yaml`.
   of the same form (`"1181-1189"`, `"3511AA-3511KZ"`). Quote them in YAML.
 - `max_price`, `min_area`, `min_bedrooms`: 0 means no filter.
 - `auto_apply: true` (MVGM watches; OurDomain watches for Bullewijk flats,
-  which also need `apply.residence` and `apply.auto_consent`)
-- `agent: {token_env: NAME}` (top level): queue automatic applications for
-  a `funda agent` on another machine instead of opening Chrome here.: send a viewing request to each
-  new match without the user (see MVGM.md "Apply automatically"). Add it
-  only when the user asks; it sends real applications.
+  which also need `apply.residence` and `apply.auto_consent`): send a
+  viewing request to each new match without the user (see MVGM.md "Apply
+  automatically"). Add it only when the user asks; it sends real
+  applications. After 5 failed tries the watch's providers get one
+  "Automatic application failed" alert.
+- `agent: {token_env: NAME, offline_after: 30m}` (top level): queue
+  automatic applications for a `funda agent` on another machine instead of
+  opening Chrome here. `offline_after` (default 30m): alert once when a
+  queued application waited that long and no agent asked for work.
 - `notify`: names from `providers`. Provider credentials are env var names
   (`token_env`, `chat_id_env`, `url_env`, `username_env`, `password_env`);
   never put secrets in the file.

@@ -22,7 +22,7 @@ func TestWatchEditorSources(t *testing.T) {
 		t.Fatal("SOURCES-BEGIN/END markers not found")
 	}
 	block := s[start:end]
-	block = block[strings.Index(block, "{"):strings.LastIndex(block, "}")+1]
+	block = block[strings.Index(block, "{") : strings.LastIndex(block, "}")+1]
 	var site map[string]struct {
 		Categories []string `json:"categories"`
 		AutoApply  bool     `json:"auto_apply"`

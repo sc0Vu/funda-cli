@@ -165,7 +165,9 @@ credit check, so never set it for the user without asking.
   add it only when the user asks. With a config `agent: {token_env: ...}`
   the monitor queues those applications and `funda agent --server URL`
   (token in `FUNDA_AGENT_TOKEN`) on a machine with Chrome sends them; it
-  runs until stopped, so start it only when the user asks.
+  runs until stopped, so start it only when the user asks. Alerts: one
+  after the 5th failed try, and one when queued applications waited
+  `agent.offline_after` (default 30m) with no agent asking for work.
   `funda apply --no-browser <id>` prints the
   message from the config's `apply` template; `funda apply list --json`
   lists recorded applications (`source`, `listing_id`, `applied_at`,

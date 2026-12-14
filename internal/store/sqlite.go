@@ -201,7 +201,8 @@ func (s *Store) initLifecycle() error {
  CREATE INDEX IF NOT EXISTS idx_notification_jobs_due ON notification_jobs(status,next_attempt_at);
  CREATE TABLE IF NOT EXISTS price_drop_events(source TEXT NOT NULL,listing_id TEXT NOT NULL,event_key TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(source,listing_id,event_key));
  CREATE TABLE IF NOT EXISTS applications(source TEXT NOT NULL,listing_id TEXT NOT NULL,applied_at TEXT NOT NULL,PRIMARY KEY(source,listing_id));
- CREATE TABLE IF NOT EXISTS apply_fields(host TEXT NOT NULL,field TEXT NOT NULL,value TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(host,field));`)
+ CREATE TABLE IF NOT EXISTS apply_fields(host TEXT NOT NULL,field TEXT NOT NULL,value TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(host,field));
+ CREATE TABLE IF NOT EXISTS agent_heartbeat(id INTEGER PRIMARY KEY CHECK(id=1),last_poll_at TEXT,offline_alerted_at TEXT);`)
 	return err
 }
 
@@ -1013,7 +1014,7 @@ func (s *Store) QueueJob(ctx context.Context, watch, source, id, provider string
 }
 func (s *Store) ClaimJob(ctx context.Context, watch, source, id, provider string, gen int, eventType, eventKey string) (bool, error) {
 	now := ts(time.Now())
-	res, err := s.db.ExecContext(ctx, `UPDATE notification_jobs SET status='sending',claimed_until=? WHERE watch_name=? AND source=? AND listing_id=? AND provider=? AND generation=? AND event_type=? AND event_key=? AND attempts<5 AND ((status IN ('pending','failed') AND (next_attempt_at IS NULL OR next_attempt_at<=?)) OR (status='sending' AND claimed_until<?))`, ts(time.Now().Add(3*time.Minute)), watch, source, id, provider, gen, eventType, eventKey, now, now)
+	res, err := s.db.ExecContext(ctx, `UPDATE notification_jobs SET status='sending',claimed_until=? WHERE watch_name=? AND source=? AND listing_id=? AND provider=? AND generation=? AND event_type=? AND event_key=? AND attempts<`+maxAttemptsSQL+` AND ((status IN ('pending','failed') AND (next_attempt_at IS NULL OR next_attempt_at<=?)) OR (status='sending' AND claimed_until<?))`, ts(time.Now().Add(3*time.Minute)), watch, source, id, provider, gen, eventType, eventKey, now, now)
 	if err != nil {
 		return false, err
 	}

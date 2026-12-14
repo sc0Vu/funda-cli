@@ -357,7 +357,7 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 					note = "⏳ Queued for automatic application by your funda agent.\n"
 				}
 			} else if w.AutoApply {
-				applied, n, err := monitorAutoApply(ctx, s, applicant(c.Apply), w.Name, l, generation)
+				applied, gaveUp, n, err := monitorAutoApply(ctx, s, applicant(c.Apply), w.Name, l, generation)
 				if err != nil {
 					return err
 				}
@@ -366,6 +366,11 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 					// One alert says it all; the listing is now applied
 					// and gets no further alerts.
 					events = [][2]string{{"auto_applied", strconv.Itoa(generation)}}
+				}
+				if gaveUp {
+					// Retries run in later cycles, after the match alert
+					// went out: the last failure gets its own alert.
+					events = append(events, [2]string{"auto_apply_failed", strconv.Itoa(generation)})
 				}
 			}
 			for _, event := range events {
@@ -380,6 +385,11 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 			}
 		}
 		log.Info("watch checked", "watch", w.Name, "candidates", len(listings), "fresh_matches", matches)
+	}
+	if !noNotify {
+		if err := checkAgentOnline(ctx, s, c, time.Now()); err != nil {
+			return err
+		}
 	}
 	log.Info("check finished", "duration", time.Since(started).Round(time.Millisecond).String())
 	return nil
@@ -452,14 +462,14 @@ const autoApplyJob = "auto_apply"
 // applied reports a sent application; note is a line for this cycle's
 // alerts (why it failed, or what it removed). Only store errors are
 // returned; a failed application is recorded on the job.
-func monitorAutoApply(ctx context.Context, s *store.Store, who model.Applicant, watch string, l model.Listing, generation int) (applied bool, note string, err error) {
+func monitorAutoApply(ctx context.Context, s *store.Store, who model.Applicant, watch string, l model.Listing, generation int) (applied, gaveUp bool, note string, err error) {
 	key := strconv.Itoa(generation)
 	if err := s.QueueJob(ctx, watch, l.Source, l.ID, autoApplyJob, generation, "auto_apply", key); err != nil {
-		return false, "", err
+		return false, false, "", err
 	}
 	claimed, err := s.ClaimJob(ctx, watch, l.Source, l.ID, autoApplyJob, generation, "auto_apply", key)
 	if err != nil || !claimed {
-		return false, "", err
+		return false, false, "", err
 	}
 	log := logging.From(ctx)
 	sent, removed, applyErr := autoApply(ctx, s, who, l, false, defaultDrawGrace)
@@ -472,21 +482,33 @@ func monitorAutoApply(ctx context.Context, s *store.Store, who model.Applicant, 
 		finish = s.SkipJob
 	}
 	if err := finish(context.WithoutCancel(ctx), watch, l.Source, l.ID, autoApplyJob, generation, "auto_apply", key, applyErr); err != nil {
-		return false, "", err
+		return false, false, "", err
 	}
 	if len(removed) > 0 {
 		note = fmt.Sprintf("🗑 Removed %d request(s) on %s that could no longer get a viewing.\n", len(removed), l.Source)
 	}
 	if permanent {
 		log.Info("automatic application skipped", "watch", watch, "listing", l.Source+"/"+l.ID, "reason", applyErr)
-		return false, note + "⏭ Not applied automatically: " + applyErr.Error() + "\n", nil
+		return false, false, note + "⏭ Not applied automatically: " + applyErr.Error() + "\n", nil
 	}
 	if applyErr != nil {
 		log.Warn("automatic application failed", "watch", watch, "listing", l.Source+"/"+l.ID, "err", applyErr)
-		return false, note + "⚠️ Automatic application failed: " + applyErr.Error() + "\n", nil
+		attempts, err := s.JobAttempts(context.WithoutCancel(ctx), watch, l.Source, l.ID, autoApplyJob, generation, "auto_apply", key)
+		if err != nil {
+			return false, false, "", err
+		}
+		if attempts >= store.MaxJobAttempts {
+			return false, true, note + gaveUpNote(attempts, applyErr.Error()), nil
+		}
+		return false, false, note + "⚠️ Automatic application failed: " + applyErr.Error() + "\n", nil
 	}
 	log.Info("applied automatically", "watch", watch, "listing", l.Source+"/"+l.ID)
-	return true, note, nil
+	return true, false, note, nil
+}
+
+// gaveUpNote is the alert line when automatic applications stop retrying.
+func gaveUpNote(attempts int, reason string) string {
+	return fmt.Sprintf("❌ Gave up applying automatically after %d tries: %s\nApply yourself from the listing page.\n", attempts, reason)
 }
 
 // notifyWatch sends one alert event for l to each of w's providers, once

@@ -136,3 +136,9 @@ func TestMonitorAutoApplySkipsPermanent(t *testing.T) {
 		t.Errorf("skipped jobs: %+v %v", page, err)
 	}
 }
+
+func TestGaveUpNote(t *testing.T) {
+	if got := gaveUpNote(5, "mvgm: form changed"); !strings.Contains(got, "after 5 tries: mvgm: form changed") || !strings.Contains(got, "Apply yourself") {
+		t.Errorf("note: %q", got)
+	}
+}

@@ -33,6 +33,9 @@ type Config struct {
 // variable holding the shared token the agent sends (Bearer).
 type Agent struct {
 	TokenEnv string `json:"token_env"`
+	// OfflineAfter: alert once when automatic applications wait and no
+	// agent has asked for work for this long. Default 30m.
+	OfflineAfter string `json:"offline_after,omitempty"`
 }
 type StatusRefresh struct {
 	Active           string `json:"active"`
@@ -256,8 +259,16 @@ func Load(path string) (Config, error) {
 			return c, err
 		}
 	}
-	if c.Agent != nil && strings.TrimSpace(c.Agent.TokenEnv) == "" {
-		return c, fmt.Errorf("agent: token_env is required")
+	if c.Agent != nil {
+		if strings.TrimSpace(c.Agent.TokenEnv) == "" {
+			return c, fmt.Errorf("agent: token_env is required")
+		}
+		if c.Agent.OfflineAfter == "" {
+			c.Agent.OfflineAfter = "30m"
+		}
+		if d, err := time.ParseDuration(c.Agent.OfflineAfter); err != nil || d <= 0 {
+			return c, fmt.Errorf("agent: offline_after must be a positive duration such as 30m, got %q", c.Agent.OfflineAfter)
+		}
 	}
 	for n, p := range c.Providers {
 		if p.Type != "telegram" && p.Type != "webhook" && p.Type != "smtp" {

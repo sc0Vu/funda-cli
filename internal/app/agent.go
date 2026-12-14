@@ -43,6 +43,9 @@ type agentQueue struct {
 }
 
 func (q agentQueue) Next(ctx context.Context) (store.AgentJob, bool, error) {
+	if err := q.store.TouchAgent(ctx); err != nil { // for the offline alert
+		return store.AgentJob{}, false, err
+	}
 	return q.store.ClaimAgentJob(ctx, agentLease)
 }
 
@@ -78,9 +81,16 @@ func (q agentQueue) Report(ctx context.Context, id int64, r api.AgentResult) err
 		}
 		log.Info("agent skipped automatic application", "watch", job.Watch, "listing", job.Source+"/"+job.ListingID, "reason", r.Error)
 		event, note = "auto_apply_skipped", note+"⏭ "+r.Error+"\n"
-	default: // failed: retried with the jobs' backoff, no alert
+	default: // failed: retried with the jobs' backoff; alert only the last try
 		log.Warn("agent automatic application failed", "watch", job.Watch, "listing", job.Source+"/"+job.ListingID, "err", r.Error)
-		return s.CompleteJob(ctx, job.Watch, job.Source, job.ListingID, autoApplyJob, job.Generation, "auto_apply", job.EventKey, errors.New(r.Error))
+		if err := s.CompleteJob(ctx, job.Watch, job.Source, job.ListingID, autoApplyJob, job.Generation, "auto_apply", job.EventKey, errors.New(r.Error)); err != nil {
+			return err
+		}
+		attempts, err := s.JobAttempts(ctx, job.Watch, job.Source, job.ListingID, autoApplyJob, job.Generation, "auto_apply", job.EventKey)
+		if err != nil || attempts < store.MaxJobAttempts {
+			return err
+		}
+		event, note = "auto_apply_failed", note+gaveUpNote(attempts, r.Error)
 	}
 	for _, w := range q.cfg.Watches {
 		if w.Name != job.Watch {
@@ -239,4 +249,48 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	case <-time.After(d):
 		return true
 	}
+}
+
+// checkAgentOnline alerts once when automatic applications wait and no
+// agent has asked for work for c.Agent.OfflineAfter. The alert goes to
+// the providers of the watches with auto_apply; TouchAgent re-arms it.
+func checkAgentOnline(ctx context.Context, s *store.Store, c monitor.Config, now time.Time) error {
+	if c.Agent == nil {
+		return nil
+	}
+	after, err := time.ParseDuration(c.Agent.OfflineAfter)
+	if err != nil || after <= 0 {
+		after = 30 * time.Minute
+	}
+	st, err := s.AgentStatus(ctx)
+	// Alert when a job has waited that long and no agent asked for work in
+	// that time; a fresh job is not an outage.
+	if err != nil || st.Waiting == 0 || st.OfflineAlerted || now.Sub(st.OldestWaiting) < after ||
+		(!st.LastPoll.IsZero() && now.Sub(st.LastPoll) < after) {
+		return err
+	}
+	since := "never"
+	if !st.LastPoll.IsZero() {
+		since = "since " + st.LastPoll.Local().Format("Mon 2 Jan 15:04")
+	}
+	msg := fmt.Sprintf("⚠️ Your funda agent has not checked in (%s). %d automatic application(s) are waiting.\nStart it on your desktop: funda agent --server <this server>.", since, st.Waiting)
+	log := logging.From(ctx)
+	sent := map[string]bool{}
+	for _, w := range c.Watches {
+		if !w.AutoApply {
+			continue
+		}
+		for _, name := range w.Notify {
+			p, ok := c.Providers[name]
+			if !ok || sent[name] {
+				continue
+			}
+			sent[name] = true
+			if err := sendNotification(ctx, p, msg); err != nil {
+				log.Warn("agent offline alert failed", "provider", name, "err", monitor.RedactURLs(err.Error()))
+			}
+		}
+	}
+	log.Warn("funda agent offline", "last_poll", since, "waiting", st.Waiting)
+	return s.MarkAgentOfflineAlerted(ctx)
 }

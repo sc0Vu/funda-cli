@@ -97,6 +97,8 @@ func eventLabel(eventType string) string {
 		return "Applied automatically"
 	case "auto_apply_skipped":
 		return "Not applied automatically"
+	case "auto_apply_failed":
+		return "Automatic application failed"
 	}
 	return eventType
 }

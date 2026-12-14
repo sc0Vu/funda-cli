@@ -155,7 +155,8 @@ site's text. It does not send the form again for that listing.
 In the monitor, `auto_apply: true` on an MVGM watch does this for each
 new or reopened match. The match's alert becomes "Applied automatically"
 on success. On failure, the alert says why, and funda tries again with
-the alert backoff, at most 5 times. Final answers are not retried: a
+the alert backoff, at most 5 times; when the last try fails you get one
+"Automatic application failed" alert. Final answers are not retried: a
 popular listing, a refused request, no viewings left or an existing
 request make the attempt `skipped`, and the alert says "Not applied
 automatically" with the reason. Attempts show in the alert history

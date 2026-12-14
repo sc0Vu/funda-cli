@@ -218,7 +218,7 @@ function eventLabel(j) {
   return EVENT_LABELS[j.event_type] || j.event_type.replaceAll("_", " ");
 }
 
-const EVENT_LABELS = { new_match: "new match", reopened: "back on the market", auto_applied: "applied automatically", auto_apply: "auto-apply attempt" };
+const EVENT_LABELS = { new_match: "new match", reopened: "back on the market", auto_applied: "applied automatically", auto_apply: "auto-apply attempt", auto_apply_skipped: "not applied automatically", auto_apply_failed: "automatic application failed" };
 
 // Auto-apply attempts are tracked as jobs of the "auto_apply" provider:
 // show them as funda's own action, with "applied" for success.
@@ -316,6 +316,19 @@ async function drawMonitor(gen) {
     cards.push(h("div", { class: "card" }, h("h3", {}, "Watch loop"),
       h("p", { class: "muted" }, "This server does not run the monitor. Start it with ", h("code", {}, "funda serve --watch"),
         ", or run ", h("code", {}, "funda watch"), " separately; the check lock above shows when it is working.")));
+  }
+  const ag = st.agent;
+  if (ag) {
+    const recent = ag.last_poll && Date.now() - new Date(ag.last_poll) < 5 * 60 * 1000;
+    cards.push(h("div", { class: "card" }, h("h3", {}, "Agent"),
+      dl([
+        ["State", !ag.last_poll ? badge("never connected", "warn") : recent ? badge("connected", "good") : badge("offline", "warn")],
+        ag.last_poll && ["Last check-in", fmtDate(ag.last_poll)],
+        ["Waiting applications", ag.waiting],
+        ag.waiting > 0 && ag.oldest_waiting && ["Oldest queued", fmtDate(ag.oldest_waiting)],
+        ag.offline_alerted && ["Offline alert", "sent"],
+      ]),
+      h("p", { class: "muted" }, "Automatic applications run on the desktop where ", h("code", {}, "funda agent"), " runs.")));
   }
   app.replaceChildren(h("div", { class: "grid" }, cards), h("p", { class: "muted", id: "monitor-refresh" }, "Refreshes every 10 seconds."));
 }

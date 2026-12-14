@@ -73,6 +73,7 @@ watches:
 # (watches with auto_apply) when this monitor runs without Chrome.
 # agent:
 #   token_env: FUNDA_AGENT_TOKEN
+#   offline_after: 30m   # alert once if queued applications wait this long with no agent
 
 # apply:
 #   name: Sam de Vries

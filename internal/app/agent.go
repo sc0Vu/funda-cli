@@ -1,0 +1,242 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/sc0vu/funda-cli/internal/api"
+	"github.com/sc0vu/funda-cli/internal/logging"
+	"github.com/sc0vu/funda-cli/internal/model"
+	"github.com/sc0vu/funda-cli/internal/monitor"
+	"github.com/sc0vu/funda-cli/internal/sources"
+	"github.com/sc0vu/funda-cli/internal/store"
+)
+
+// Remote apply agents. With an `agent` section in the config, the monitor
+// queues watches' automatic applications (notification jobs of provider
+// auto_apply) instead of opening Chrome. `funda serve` hands them to
+// `funda agent` processes over HTTP (Bearer token); an agent runs the
+// application in its own Chrome profile, with the apply data from its own
+// config, and reports back. The server records the application and sends
+// the alert. The server never sends scripts or URLs to run: only a listing
+// for a source the agent's binary knows.
+
+// agentLease is how long an agent may take for one job before it is
+// handed out again.
+const agentLease = 10 * time.Minute
+
+// agentQueue implements api.AgentQueue on the store.
+type agentQueue struct {
+	store *store.Store
+	cfg   monitor.Config
+}
+
+func (q agentQueue) Next(ctx context.Context) (store.AgentJob, bool, error) {
+	return q.store.ClaimAgentJob(ctx, agentLease)
+}
+
+func (q agentQueue) Report(ctx context.Context, id int64, r api.AgentResult) error {
+	s := q.store
+	job, err := s.AgentJobByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	ctx = context.WithoutCancel(ctx) // finish recording even if the agent hangs up
+	log := logging.From(ctx)
+	if len(r.Removed) > 0 {
+		forgetRemoved(ctx, s, job.Source, r.Removed)
+	}
+	note := ""
+	if len(r.Removed) > 0 {
+		note = fmt.Sprintf("🗑 Removed %d request(s) on %s that could no longer get a viewing.\n", len(r.Removed), job.Source)
+	}
+	var event string
+	switch r.Status {
+	case "sent":
+		if err := s.CompleteJob(ctx, job.Watch, job.Source, job.ListingID, autoApplyJob, job.Generation, "auto_apply", job.EventKey, nil); err != nil {
+			return err
+		}
+		if _, err := recordApplication(ctx, s, job.Source, job.ListingID, nil); err != nil {
+			return err
+		}
+		log.Info("agent applied automatically", "watch", job.Watch, "listing", job.Source+"/"+job.ListingID)
+		event = "auto_applied"
+	case "skipped":
+		if err := s.SkipJob(ctx, job.Watch, job.Source, job.ListingID, autoApplyJob, job.Generation, "auto_apply", job.EventKey, errors.New(r.Error)); err != nil {
+			return err
+		}
+		log.Info("agent skipped automatic application", "watch", job.Watch, "listing", job.Source+"/"+job.ListingID, "reason", r.Error)
+		event, note = "auto_apply_skipped", note+"⏭ "+r.Error+"\n"
+	default: // failed: retried with the jobs' backoff, no alert
+		log.Warn("agent automatic application failed", "watch", job.Watch, "listing", job.Source+"/"+job.ListingID, "err", r.Error)
+		return s.CompleteJob(ctx, job.Watch, job.Source, job.ListingID, autoApplyJob, job.Generation, "auto_apply", job.EventKey, errors.New(r.Error))
+	}
+	for _, w := range q.cfg.Watches {
+		if w.Name != job.Watch {
+			continue
+		}
+		l, err := findListing(ctx, s, job.Source, job.ListingID)
+		if err != nil {
+			return err
+		}
+		return notifyWatch(ctx, s, q.cfg, w, l, job.Generation, event, strconv.Itoa(job.Generation), note)
+	}
+	return nil // watch no longer in the config: recorded, no alert
+}
+
+// runAgent is `funda agent`: take automatic applications from a funda
+// serve and run them here.
+func runAgent(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("agent", flag.ContinueOnError)
+	server := fs.String("server", "http://127.0.0.1:8787", "funda serve URL")
+	tokenEnv := fs.String("token-env", "FUNDA_AGENT_TOKEN", "environment variable holding the agent token")
+	path := fs.String("config", "", "config with the apply section to send (optional; MVGM needs none)")
+	once := fs.Bool("once", false, "handle at most one job, then exit")
+	grace := fs.Duration("draw-grace", defaultDrawGrace, "a request not invited this long after its draw closed may be removed to free a slot")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	token := os.Getenv(*tokenEnv)
+	if token == "" {
+		return fmt.Errorf("agent: set %s to the token funda serve expects", *tokenEnv)
+	}
+	base, err := url.Parse(strings.TrimRight(*server, "/"))
+	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" {
+		return fmt.Errorf("agent: --server must be an http(s) URL")
+	}
+	var who model.Applicant
+	if *path != "" {
+		c, err := monitor.Load(*path)
+		if err != nil {
+			return err
+		}
+		who = applicant(c.Apply)
+	}
+	c := agentClient{base: base.String(), token: token, http: &http.Client{Timeout: 70 * time.Second}}
+	log := logging.From(ctx)
+	log.Info("agent waiting for jobs", "server", c.base)
+	for {
+		job, ok, err := c.next(ctx)
+		switch {
+		case ctx.Err() != nil:
+			return nil
+		case err != nil:
+			log.Warn("agent: no connection to the server; retrying in 15s", "err", err)
+			if !sleepCtx(ctx, 15*time.Second) {
+				return nil
+			}
+			continue
+		case !ok:
+			continue
+		}
+		r := agentRun(ctx, who, job, *grace)
+		fmt.Printf("%s %s/%s: %s %s\n", time.Now().Format("2006-01-02 15:04"), job.Source, job.ListingID, r.Status, r.Error)
+		if err := c.report(context.WithoutCancel(ctx), job.ID, r); err != nil {
+			log.Error("agent: could not report the result; the server hands the job out again after its lease", "job", job.ID, "err", err)
+		}
+		if *once {
+			return nil
+		}
+	}
+}
+
+// agentRun applies for one job and turns the outcome into a report.
+func agentRun(ctx context.Context, who model.Applicant, job store.AgentJob, grace time.Duration) api.AgentResult {
+	if job.URL == "" {
+		return api.AgentResult{Status: "skipped", Error: "the server has no URL for this listing"}
+	}
+	sent, removed, err := runAutoApplier(ctx, who, model.Listing{Source: job.Source, ID: job.ListingID, URL: job.URL}, false, grace)
+	r := api.AgentResult{Status: "sent", Removed: removed}
+	switch {
+	case err != nil && sources.Permanent(err):
+		r.Status, r.Error = "skipped", err.Error()
+	case err != nil:
+		r.Status, r.Error = "failed", err.Error()
+	case !sent:
+		r.Status, r.Error = "failed", "not sent"
+	}
+	return r
+}
+
+type agentClient struct {
+	base, token string
+	http        *http.Client
+}
+
+func (c agentClient) do(ctx context.Context, method, path string, body any) (*http.Response, error) {
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rd)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Content-Type", "application/json")
+	return c.http.Do(req)
+}
+
+func (c agentClient) next(ctx context.Context) (store.AgentJob, bool, error) {
+	res, err := c.do(ctx, http.MethodGet, "/api/v1/agent/jobs?wait=50", nil)
+	if err != nil {
+		return store.AgentJob{}, false, err
+	}
+	defer res.Body.Close()
+	switch res.StatusCode {
+	case http.StatusNoContent:
+		return store.AgentJob{}, false, nil
+	case http.StatusOK:
+		var job store.AgentJob
+		err := json.NewDecoder(res.Body).Decode(&job)
+		return job, err == nil, err
+	}
+	return store.AgentJob{}, false, fmt.Errorf("server answered %s: %s", res.Status, readError(res.Body))
+}
+
+func (c agentClient) report(ctx context.Context, id int64, r api.AgentResult) error {
+	res, err := c.do(ctx, http.MethodPost, "/api/v1/agent/jobs/"+strconv.FormatInt(id, 10), r)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("server answered %s: %s", res.Status, readError(res.Body))
+	}
+	return nil
+}
+
+func readError(r io.Reader) string {
+	var e struct {
+		Error string `json:"error"`
+	}
+	b, _ := io.ReadAll(io.LimitReader(r, 4096))
+	if json.Unmarshal(b, &e) == nil && e.Error != "" {
+		return e.Error
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
+}

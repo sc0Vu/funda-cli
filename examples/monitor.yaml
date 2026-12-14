@@ -69,6 +69,11 @@ watches:
 # {phone}, {address}, {postcode}, {city}, {price}, {url}. Other fields you
 # fill in by hand (income, household size, ...) are remembered per site
 # after you confirm the application; see "funda apply fields".
+# Optional: let a desktop running `funda agent` send automatic applications
+# (watches with auto_apply) when this monitor runs without Chrome.
+# agent:
+#   token_env: FUNDA_AGENT_TOKEN
+
 # apply:
 #   name: Sam de Vries
 #   first_name: Sam        # optional, for separate first/last name fields

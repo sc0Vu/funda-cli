@@ -273,6 +273,7 @@ these actions (`403`).
 | `POST /api/v1/apply/{source}/{id}/finish` | Body `{"sent": true|false}`: closes Chrome; `true` records the application and remembers typed fields. |
 | `DELETE /api/v1/applications/{source}/{id}` | Forgets a recorded application (not on the site). |
 | `POST /api/v1/applications/{source}/{id}/withdraw` | Body `{"force": false}`: finds the request on the site and returns `token` and the site's `description`. Nothing is clicked yet. |
+| `GET /api/v1/agent/jobs`, `POST /api/v1/agent/jobs/{id}` | For `funda agent` only (Bearer token, see "Applying from another machine"). |
 | `POST /api/v1/withdrawals/{token}` | Body `{"confirm": true|false}`: `true` removes it on the site, `false` cancels. |
 
 Errors are JSON `{"error": "..."}` with status 400 (bad filter or body),
@@ -555,3 +556,38 @@ config folder (`~/Library/Application Support` on macOS, `~/.config` on
 Linux), created with mode 0700. It holds your session cookies: do not share
 or commit it. Run `funda fetch` first if the listing has no details yet, or
 `{address}` and `{price}` stay empty.
+
+### Applying from another machine: `funda agent`
+
+Automatic applications need Chrome with your site login. When the monitor
+runs where that is missing (a server, the Docker image), let a desktop
+apply for it. Add an `agent` section to the monitor's config:
+
+```yaml
+agent:
+  token_env: FUNDA_AGENT_TOKEN   # the variable holding a long random token
+```
+
+The monitor then queues watches' automatic applications instead of
+opening Chrome; the match's alert says "Queued for automatic application
+by your funda agent". `funda serve` (with the same config and token, on an
+address the desktop can reach, e.g. `--addr 0.0.0.0:8787` behind
+Tailscale) hands them out. On the desktop, log in to the site once in
+apply's Chrome window (`funda apply ...`), then run:
+
+```sh
+export FUNDA_AGENT_TOKEN=...      # same token
+funda agent --server http://monitor-host:8787 [--config monitor.yaml]
+```
+
+The agent long-polls `GET /api/v1/agent/jobs` with
+`Authorization: Bearer <token>`, applies with its own Chrome profile and
+the `apply` section of its own `--config` (your details stay on the
+desktop), and reports `sent`, `skipped` (a final answer, such as a popular
+listing) or `failed` (retried with backoff) to `POST
+/api/v1/agent/jobs/{id}`. The server records the application and alerts
+"Applied automatically" or "Not applied automatically" with the reason.
+The server only sends a listing; the scripts that run on the site are in
+the agent's binary. A job is leased for 10 minutes; if the agent does not
+report, it is handed out again. `--once` handles one job and exits.
+

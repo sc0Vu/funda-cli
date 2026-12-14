@@ -51,6 +51,10 @@ type Server struct {
 	// Actions opens apply's Chrome window and records or removes
 	// applications; nil disables those endpoints.
 	Actions Actions
+	// Agents and AgentToken serve remote "funda agent" processes; both
+	// must be set or the agent endpoints answer 404.
+	Agents     AgentQueue
+	AgentToken string
 }
 
 // Handler returns the HTTP handler for the API (under /api/v1/) and the UI
@@ -72,6 +76,8 @@ func (srv Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/applications/{source}/{id}", srv.action(srv.forgetApplication))
 	mux.HandleFunc("POST /api/v1/applications/{source}/{id}/withdraw", srv.action(srv.prepareWithdraw))
 	mux.HandleFunc("POST /api/v1/withdrawals/{token}", srv.action(srv.confirmWithdraw))
+	mux.HandleFunc("GET /api/v1/agent/jobs", srv.agentAuth(srv.nextAgentJob))
+	mux.HandleFunc("POST /api/v1/agent/jobs/{id}", srv.agentAuth(srv.reportAgentJob))
 	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown API endpoint")
 	})

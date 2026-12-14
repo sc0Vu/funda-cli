@@ -24,6 +24,15 @@ type Config struct {
 	Watches        []Watch             `json:"watches"`
 	// Apply holds the applicant's details for "funda apply"; optional.
 	Apply *apply.Profile `json:"apply,omitempty"`
+	// Agent hands watches' automatic applications to a "funda agent" on
+	// another machine instead of opening Chrome here; optional.
+	Agent *Agent `json:"agent,omitempty"`
+}
+
+// Agent configures remote apply agents. TokenEnv names the environment
+// variable holding the shared token the agent sends (Bearer).
+type Agent struct {
+	TokenEnv string `json:"token_env"`
 }
 type StatusRefresh struct {
 	Active           string `json:"active"`
@@ -247,6 +256,9 @@ func Load(path string) (Config, error) {
 			return c, err
 		}
 	}
+	if c.Agent != nil && strings.TrimSpace(c.Agent.TokenEnv) == "" {
+		return c, fmt.Errorf("agent: token_env is required")
+	}
 	for n, p := range c.Providers {
 		if p.Type != "telegram" && p.Type != "webhook" && p.Type != "smtp" {
 			return c, fmt.Errorf("provider %s: unsupported type %s", n, p.Type)
@@ -258,4 +270,13 @@ func Load(path string) (Config, error) {
 		}
 	}
 	return c, nil
+}
+
+// AgentToken returns the agent token from the environment, or "" when no
+// agent is configured or the variable is empty.
+func (c Config) AgentToken() string {
+	if c.Agent == nil {
+		return ""
+	}
+	return os.Getenv(c.Agent.TokenEnv)
 }

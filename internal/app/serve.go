@@ -49,6 +49,12 @@ func runServe(ctx context.Context, s *store.Store, args []string) error {
 	case err == nil:
 		srv.Config, srv.ConfigPath = &c, *path
 		actions.profile = c.Apply
+		if c.Agent != nil {
+			srv.Agents, srv.AgentToken = agentQueue{store: s, cfg: c}, c.AgentToken()
+			if srv.AgentToken == "" {
+				log.Warn("agent section set but its token variable is empty; agents cannot connect", "token_env", c.Agent.TokenEnv)
+			}
+		}
 	case errors.Is(err, os.ErrNotExist) && !explicitConfig && !*watch:
 		log.Info("no monitor config found; watches are not shown", "config", *path)
 	default:

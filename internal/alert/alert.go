@@ -95,6 +95,8 @@ func eventLabel(eventType string) string {
 		return "Price drop"
 	case "auto_applied":
 		return "Applied automatically"
+	case "auto_apply_skipped":
+		return "Not applied automatically"
 	}
 	return eventType
 }

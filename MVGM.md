@@ -162,7 +162,9 @@ automatically" with the reason. Attempts show in the alert history
 as provider `auto_apply` (in the web UI's Alerts page: "funda
 (auto-apply)", status "applied" or "failed" with the reason). `--no-notify` turns it off. The monitor needs
 a desktop with Chrome and your login in apply's Chrome profile, so this
-does not work in the Docker image. The web UI has an **Apply
+does not work in the Docker image by itself; there, add an `agent`
+section and run `funda agent` on your desktop (README, "Applying from
+another machine"). The web UI has an **Apply
 automatically** button on MVGM listings.
 
 ## HTTP impersonation

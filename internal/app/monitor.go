@@ -347,7 +347,16 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 				events = append(events, [2]string{"price_drop", drop})
 			}
 			note := ""
-			if w.AutoApply {
+			if w.AutoApply && c.Agent != nil {
+				// An agent on another machine applies (see agent.go).
+				queued, err := s.EnqueueJob(ctx, w.Name, l.Source, l.ID, autoApplyJob, generation, "auto_apply", strconv.Itoa(generation))
+				if err != nil {
+					return err
+				}
+				if queued {
+					note = "⏳ Queued for automatic application by your funda agent.\n"
+				}
+			} else if w.AutoApply {
 				applied, n, err := monitorAutoApply(ctx, s, applicant(c.Apply), w.Name, l, generation)
 				if err != nil {
 					return err
@@ -360,34 +369,8 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 				}
 			}
 			for _, event := range events {
-				eventType, eventKey := event[0], event[1]
-				for _, name := range w.Notify {
-					if err := s.QueueJob(ctx, w.Name, l.Source, l.ID, name, generation, eventType, eventKey); err != nil {
-						return err
-					}
-					claimed, err := s.ClaimJob(ctx, w.Name, l.Source, l.ID, name, generation, eventType, eventKey)
-					if err != nil {
-						return err
-					}
-					if !claimed {
-						continue
-					}
-					var details *model.RentalDetails
-					if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
-						details = &d
-					}
-					message := note + alert.Format(w.Name, eventType, eventKey, l, details)
-					sendErr := sendNotification(ctx, c.Providers[name], message)
-					// Record the outcome even if Ctrl+C arrived during Send:
-					// a job left "sending" would be resent after 3 minutes.
-					if err := s.CompleteJob(context.WithoutCancel(ctx), w.Name, l.Source, l.ID, name, generation, eventType, eventKey, sendErr); err != nil {
-						return err
-					}
-					if sendErr != nil {
-						log.Error("notification failed", "watch", w.Name, "provider", name, "event", eventType, "listing", l.Source+"/"+l.ID, "err", sendErr)
-					} else {
-						log.Info("notification sent", "watch", w.Name, "provider", name, "event", eventType, "listing", l.Source+"/"+l.ID)
-					}
+				if err := notifyWatch(ctx, s, c, w, l, generation, event[0], event[1], note); err != nil {
+					return err
 				}
 			}
 		}
@@ -504,4 +487,39 @@ func monitorAutoApply(ctx context.Context, s *store.Store, who model.Applicant, 
 	}
 	log.Info("applied automatically", "watch", watch, "listing", l.Source+"/"+l.ID)
 	return true, note, nil
+}
+
+// notifyWatch sends one alert event for l to each of w's providers, once
+// per provider (notification jobs). note is put before the message.
+func notifyWatch(ctx context.Context, s *store.Store, c monitor.Config, w monitor.Watch, l model.Listing, generation int, eventType, eventKey, note string) error {
+	log := logging.From(ctx)
+	for _, name := range w.Notify {
+		if err := s.QueueJob(ctx, w.Name, l.Source, l.ID, name, generation, eventType, eventKey); err != nil {
+			return err
+		}
+		claimed, err := s.ClaimJob(ctx, w.Name, l.Source, l.ID, name, generation, eventType, eventKey)
+		if err != nil {
+			return err
+		}
+		if !claimed {
+			continue
+		}
+		var details *model.RentalDetails
+		if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
+			details = &d
+		}
+		message := note + alert.Format(w.Name, eventType, eventKey, l, details)
+		sendErr := sendNotification(ctx, c.Providers[name], message)
+		// Record the outcome even if Ctrl+C arrived during Send:
+		// a job left "sending" would be resent after 3 minutes.
+		if err := s.CompleteJob(context.WithoutCancel(ctx), w.Name, l.Source, l.ID, name, generation, eventType, eventKey, sendErr); err != nil {
+			return err
+		}
+		if sendErr != nil {
+			log.Error("notification failed", "watch", w.Name, "provider", name, "event", eventType, "listing", l.Source+"/"+l.ID, "err", sendErr)
+		} else {
+			log.Info("notification sent", "watch", w.Name, "provider", name, "event", eventType, "listing", l.Source+"/"+l.ID)
+		}
+	}
+	return nil
 }

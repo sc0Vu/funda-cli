@@ -362,13 +362,27 @@ const defaultDrawGrace = 24 * time.Hour
 // Chrome profile. Requests the source removed to free a slot are forgotten
 // locally; a sent application is recorded. dryRun sends nothing.
 func autoApply(ctx context.Context, s *store.Store, who model.Applicant, l model.Listing, dryRun bool, grace time.Duration) (sent bool, removed []string, err error) {
+	sent, removed, err = runAutoApplier(ctx, who, l, dryRun, grace)
+	if len(removed) > 0 {
+		forgetRemoved(ctx, s, l.Source, removed)
+	}
+	if err != nil || !sent || dryRun {
+		return sent, removed, err
+	}
+	_, err = recordApplication(ctx, s, l.Source, l.ID, nil)
+	return true, removed, err
+}
+
+// runAutoApplier runs the source's automatic application in apply's
+// Chrome profile, without touching the store (agents have none).
+func runAutoApplier(ctx context.Context, who model.Applicant, l model.Listing, dryRun bool, grace time.Duration) (sent bool, removed []string, err error) {
 	src, err := sources.Get(l.Source)
 	if err != nil {
 		return false, nil, err
 	}
 	aa, ok := src.(sources.AutoApplier)
 	if !ok {
-		return false, nil, fmt.Errorf("%s: automatic applications are not supported", l.Source)
+		return false, nil, unsupportedError(l.Source)
 	}
 	nav, run, closeBrowser, err := openAutoBrowser(ctx)
 	if err != nil {
@@ -379,14 +393,7 @@ func autoApply(ctx context.Context, s *store.Store, who model.Applicant, l model
 	removed, sent, err = aa.AutoApply(ctx, who, l.URL, dryRun, grace, nav, run, func(msg string, args ...any) {
 		log.Info(msg, append([]any{"source", l.Source, "listing", l.ID}, args...)...)
 	})
-	if len(removed) > 0 {
-		forgetRemoved(ctx, s, l.Source, removed)
-	}
-	if err != nil || !sent || dryRun {
-		return sent, removed, err
-	}
-	_, err = recordApplication(ctx, s, l.Source, l.ID, nil)
-	return true, removed, err
+	return sent, removed, err
 }
 
 // openAutoBrowser opens apply's Chrome profile for autoApply: nav opens a
@@ -445,3 +452,11 @@ func applicant(p *apply.Profile) model.Applicant {
 	}
 	return p.Applicant()
 }
+
+// unsupportedError: the source has no automatic applications (permanent).
+type unsupportedError string
+
+func (e unsupportedError) Error() string {
+	return string(e) + ": automatic applications are not supported"
+}
+func (unsupportedError) Permanent() bool { return true }

@@ -155,7 +155,10 @@ credit check, so never set it for the user without asking.
   listings MVGM marks as having many viewing requests; run it
   only when the user asks for that listing. `--dry-run` sends and removes
   nothing. Watch field `auto_apply: true` does it for each new MVGM match;
-  add it only when the user asks.
+  add it only when the user asks. With a config `agent: {token_env: ...}`
+  the monitor queues those applications and `funda agent --server URL`
+  (token in `FUNDA_AGENT_TOKEN`) on a machine with Chrome sends them; it
+  runs until stopped, so start it only when the user asks.
   `funda apply --no-browser <id>` prints the
   message from the config's `apply` template; `funda apply list --json`
   lists recorded applications (`source`, `listing_id`, `applied_at`,

@@ -225,3 +225,34 @@ func TestCitiesSkipRemoved(t *testing.T) {
 		t.Fatalf("cities: %+v %v", cities, err)
 	}
 }
+
+func TestOpenApplications(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	for _, id := range []string{"a", "b", "c"} {
+		addListing(t, s, id, time.Now())
+		if err := s.RecordApplication(ctx, "funda", id, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A removed listing no longer holds a slot.
+	if err := s.RecordFetchFailure(ctx, "funda", "c", 410, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	open, err := s.OpenApplications(ctx, "funda")
+	if err != nil || len(open) != 2 {
+		t.Fatalf("open: %+v %v", open, err)
+	}
+	if ok, err := s.DeleteApplication(ctx, "funda", "a"); !ok || err != nil {
+		t.Fatalf("delete: %v %v", ok, err)
+	}
+	if ok, _ := s.DeleteApplication(ctx, "funda", "a"); ok {
+		t.Error("second delete reported a removal")
+	}
+	if at, _ := s.AppliedAt(ctx, "funda", "a"); at != "" {
+		t.Errorf("still applied: %s", at)
+	}
+	if open, _ := s.OpenApplications(ctx, "mvgm"); len(open) != 0 {
+		t.Errorf("other source: %+v", open)
+	}
+}

@@ -40,7 +40,10 @@ docker compose down  # data remains on host
 ```
 
 `funda apply` needs Chrome on your own machine and does not run in the
-container. To skip alerts for listings you applied to, run it against the
+container. For a watch's `auto_apply`, add an `agent` section to the
+config and run `funda agent` on your desktop: the container queues the
+applications and the desktop sends them (README, "Applying from another
+machine"). Expose port 8787 only on a private network (e.g. Tailscale). To skip alerts for listings you applied to, run it against the
 same database only while the container is stopped, or copy the database back.
 
 The runtime image uses a non-root user. On Linux, if `./data` permissions prevent writes, set ownership or use a suitable bind-mount user mapping. Configuration is read from `./monitor.json`, mounted at `/config/monitor.json`. To use YAML, copy `examples/monitor.yaml` to `./monitor.yaml` and change the volume in `compose.yaml` to `./monitor.yaml:/config/monitor.yaml:ro`; the container picks up `monitor.json`, `monitor.yaml` or `monitor.yml` from `/config` (in that order), or the path in `FUNDA_CONFIG`. Restart the container after edits. Avoid committing `.env` or your database.

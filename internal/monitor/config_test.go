@@ -243,3 +243,29 @@ func TestLoadRejectsNonPositiveDurations(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadAutoApply(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "monitor.yaml")
+	data := `providers:
+  tg: {type: telegram}
+watches:
+  - {name: m, source: mvgm, city: utrecht, category: rent, notify: [tg], auto_apply: true}
+`
+	if err := os.WriteFile(p, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Watches[0].AutoApply {
+		t.Error("auto_apply not read")
+	}
+	bad := strings.Replace(data, "source: mvgm", "source: funda", 1)
+	if err := os.WriteFile(p, []byte(bad), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "auto_apply is not supported for funda") {
+		t.Fatalf("expected auto_apply error, got %v", err)
+	}
+}

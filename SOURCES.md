@@ -97,6 +97,17 @@ funda search  --source all --city utrecht --fetched
   stored before are retired with a 410, so they go to `removed`. A flat
   Presendoo no longer lists is a 404. If Presendoo fails during a sync, the
   building is skipped with a warning and the other buildings are kept.
+- **Automatic applications on Bullewijk flats** (`funda apply --auto`,
+  watch `auto_apply`): Presendoo signs you up for the flats in your
+  browser's favourites. funda makes the flat the only favourite, opens
+  "Schrijf je in met jouw favorieten!", fills email, first and last name
+  and phone, answers "Ben je ingeschreven bij een gemeente in
+  Nederland?" from `apply.residence` (`nl`, `eu`, `non_eu`), turns on the
+  two consent switches and presses Verzend. The privacy consent includes
+  **a credit check by EDR**, so funda does this only with
+  `apply.auto_consent: true`. It refuses flats the dialog shows as rented.
+  There is no CAPTCHA. Other OurDomain listings (Diemen, South East) are
+  not supported. `--dry-run` fills the dialog without sending.
 - Requests are sequential and follow each site's `robots.txt`; no login,
   no search APIs (Presendoo's public availability API, which its own
   unit pages call, is the one JSON API used), no challenge handling. Kamernet, HousingAnywhere,

@@ -7,6 +7,7 @@ package sources
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -150,6 +151,71 @@ func (Funda) Fetch(ctx context.Context, profile string, timeout time.Duration, r
 
 // MVGM scrapes ikwilhuren.nu (rent only, per city).
 type MVGM struct{}
+
+// ApplyLimiter is implemented by sources whose site caps how many open
+// applications one account may have at a time.
+type ApplyLimiter interface {
+	// ApplyLimit returns the cap, the page where the user manages open
+	// applications, and a hint on which ones to keep.
+	ApplyLimit() (max int, manageURL, keepHint string)
+}
+
+// Withdrawer is implemented by sources where funda can remove the user's
+// application on the site itself, in apply's logged-in browser.
+type Withdrawer interface {
+	// WithdrawURL is the page Withdraw expects to run on.
+	WithdrawURL() string
+	// Withdraw removes the application for listing (URL or ID). run
+	// evaluates JavaScript in the browser; confirm gets the site's own
+	// description before the irreversible step and aborts on false. A
+	// request still in progress on the site (a draw) is refused unless
+	// force is set.
+	Withdraw(ctx context.Context, listing string, force bool, run func(js string) (string, error), confirm func(desc string) bool) error
+}
+
+// AutoApplier is implemented by sources where funda can send an
+// application without the user clicking through the form, because the
+// site prefills it from the user's account.
+type AutoApplier interface {
+	// AutoApply sends the application for listing (URL or ID) in apply's
+	// logged-in browser: nav opens a URL, run evaluates JavaScript. It may
+	// remove requests that can no longer succeed (removed reports
+	// their listing IDs or URLs, as the source names them). dryRun sends
+	// and removes nothing.
+	// who is the applicant's data, for sites that do not prefill it.
+	AutoApply(ctx context.Context, who model.Applicant, listing string, dryRun bool, grace time.Duration, nav func(string) error,
+		run func(string) (string, error), log func(string, ...any)) (removed []string, sent bool, err error)
+}
+
+// Permanent reports whether err says retrying cannot help (the listing is
+// too popular, the site refuses requests for it, ...): errors from
+// AutoApply mark this with a Permanent() bool method.
+func Permanent(err error) bool {
+	var p interface{ Permanent() bool }
+	return errors.As(err, &p) && p.Permanent()
+}
+
+func (MVGM) AutoApply(ctx context.Context, _ model.Applicant, listing string, dryRun bool, grace time.Duration, nav func(string) error,
+	run func(string) (string, error), log func(string, ...any)) ([]string, bool, error) {
+	res, err := mvgm.AutoApply(ctx, listing, dryRun, grace, nav, run, log)
+	var removed []string
+	for _, r := range res.Removed {
+		removed = append(removed, r.Hash)
+	}
+	return removed, res.Sent, err
+}
+
+func (MVGM) WithdrawURL() string { return mvgm.ManageURL }
+
+func (MVGM) Withdraw(ctx context.Context, listing string, force bool, run func(string) (string, error), confirm func(string) bool) error {
+	return mvgm.Withdraw(ctx, listing, force, run, confirm)
+}
+
+// ApplyLimit: ikwilhuren.nu accepts 5 open viewing requests per account.
+func (MVGM) ApplyLimit() (int, string, string) {
+	return 5, "https://ikwilhuren.nu/mijnwoning/",
+		`keep requests that show "Drawing viewing requests closes at ...": they are still in the draw`
+}
 
 func (MVGM) Key() string          { return "mvgm" }
 func (MVGM) Categories() []string { return []string{"rent"} }

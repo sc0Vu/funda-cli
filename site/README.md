@@ -18,6 +18,11 @@ python3 -m http.server 8000 --directory site
 # open http://localhost:8000
 ```
 
+`watch-editor.html` builds and edits `monitor.yaml` in the browser. Its
+source list is checked against the CLI by `internal/sources/site_test.go`;
+YAML import and postcode checks use `funda.wasm` (without it, JSON import
+and an approximate postcode check still work).
+
 The live demo needs `make wasm` to be run first; without it the page cannot load `funda.wasm`. The generated files are git-ignored. The Pages workflow runs `make wasm` automatically before publishing.
 
 ## Customization

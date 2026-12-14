@@ -483,3 +483,16 @@ func parseInt(value string) int {
 	}
 	return int(n)
 }
+
+// Applicant is what an automatic application may send for the user (see
+// sources.AutoApplier). It comes from the config's apply section.
+type Applicant struct {
+	FirstName, LastName, Email, Phone string
+	// Residence answers "registered with a Dutch municipality?": "nl",
+	// "eu" (another EU country) or "non_eu"; empty if not given.
+	Residence string
+	// Consent lets auto-apply tick a site's privacy and terms consent
+	// boxes (Presendoo's include an EDR credit check). Only when the user
+	// set it explicitly.
+	Consent bool
+}

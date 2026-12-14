@@ -346,35 +346,36 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 			if drop != "" {
 				events = append(events, [2]string{"price_drop", drop})
 			}
+			note := ""
+			if w.AutoApply && c.Agent != nil {
+				// An agent on another machine applies (see agent.go).
+				queued, err := s.EnqueueJob(ctx, w.Name, l.Source, l.ID, autoApplyJob, generation, "auto_apply", strconv.Itoa(generation))
+				if err != nil {
+					return err
+				}
+				if queued {
+					note = "⏳ Queued for automatic application by your funda agent.\n"
+				}
+			} else if w.AutoApply {
+				applied, gaveUp, n, err := monitorAutoApply(ctx, s, applicant(c.Apply), w.Name, l, generation)
+				if err != nil {
+					return err
+				}
+				note = n
+				if applied {
+					// One alert says it all; the listing is now applied
+					// and gets no further alerts.
+					events = [][2]string{{"auto_applied", strconv.Itoa(generation)}}
+				}
+				if gaveUp {
+					// Retries run in later cycles, after the match alert
+					// went out: the last failure gets its own alert.
+					events = append(events, [2]string{"auto_apply_failed", strconv.Itoa(generation)})
+				}
+			}
 			for _, event := range events {
-				eventType, eventKey := event[0], event[1]
-				for _, name := range w.Notify {
-					if err := s.QueueJob(ctx, w.Name, l.Source, l.ID, name, generation, eventType, eventKey); err != nil {
-						return err
-					}
-					claimed, err := s.ClaimJob(ctx, w.Name, l.Source, l.ID, name, generation, eventType, eventKey)
-					if err != nil {
-						return err
-					}
-					if !claimed {
-						continue
-					}
-					var details *model.RentalDetails
-					if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
-						details = &d
-					}
-					message := alert.Format(w.Name, eventType, eventKey, l, details)
-					sendErr := monitor.Send(ctx, c.Providers[name], message)
-					// Record the outcome even if Ctrl+C arrived during Send:
-					// a job left "sending" would be resent after 3 minutes.
-					if err := s.CompleteJob(context.WithoutCancel(ctx), w.Name, l.Source, l.ID, name, generation, eventType, eventKey, sendErr); err != nil {
-						return err
-					}
-					if sendErr != nil {
-						log.Error("notification failed", "watch", w.Name, "provider", name, "event", eventType, "listing", l.Source+"/"+l.ID, "err", sendErr)
-					} else {
-						log.Info("notification sent", "watch", w.Name, "provider", name, "event", eventType, "listing", l.Source+"/"+l.ID)
-					}
+				if err := notifyWatch(ctx, s, c, w, l, generation, event[0], event[1], note); err != nil {
+					return err
 				}
 			}
 		}
@@ -384,6 +385,11 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 			}
 		}
 		log.Info("watch checked", "watch", w.Name, "candidates", len(listings), "fresh_matches", matches)
+	}
+	if !noNotify {
+		if err := checkAgentOnline(ctx, s, c, time.Now()); err != nil {
+			return err
+		}
 	}
 	log.Info("check finished", "duration", time.Since(started).Round(time.Millisecond).String())
 	return nil
@@ -411,6 +417,9 @@ func runWatchList(args []string) error {
 		}
 		fmt.Printf("  Max price: %.0f | Min area: %.0f m² | Min bedrooms: %d\n", w.MaxPrice, w.MinArea, w.MinBedrooms)
 		fmt.Printf("  Notify: %s\n", strings.Join(w.Notify, ", "))
+		if w.AutoApply {
+			fmt.Println("  Auto-apply: on (sends viewing requests by itself)")
+		}
 	}
 	fmt.Println("\nNotification destinations:")
 	names := make([]string, 0, len(c.Providers))
@@ -436,6 +445,103 @@ func writeMonitorHeartbeat(path string) error {
 	if err := os.Rename(temp, path); err != nil {
 		os.Remove(temp)
 		return fmt.Errorf("commit monitoring heartbeat: %w", err)
+	}
+	return nil
+}
+
+// sendNotification sends an alert; tests replace it.
+var sendNotification = monitor.Send
+
+// autoApplyJob is the notification_jobs provider name under which
+// automatic applications are tracked: one job per watch, listing and
+// generation, retried with the jobs' backoff (at most 5 attempts) and
+// listed in the alert history.
+const autoApplyJob = "auto_apply"
+
+// monitorAutoApply applies to l for watch if its auto-apply job is due.
+// applied reports a sent application; note is a line for this cycle's
+// alerts (why it failed, or what it removed). Only store errors are
+// returned; a failed application is recorded on the job.
+func monitorAutoApply(ctx context.Context, s *store.Store, who model.Applicant, watch string, l model.Listing, generation int) (applied, gaveUp bool, note string, err error) {
+	key := strconv.Itoa(generation)
+	if err := s.QueueJob(ctx, watch, l.Source, l.ID, autoApplyJob, generation, "auto_apply", key); err != nil {
+		return false, false, "", err
+	}
+	claimed, err := s.ClaimJob(ctx, watch, l.Source, l.ID, autoApplyJob, generation, "auto_apply", key)
+	if err != nil || !claimed {
+		return false, false, "", err
+	}
+	log := logging.From(ctx)
+	sent, removed, applyErr := autoApply(ctx, s, who, l, false, defaultDrawGrace)
+	if applyErr == nil && !sent {
+		applyErr = errors.New("not sent")
+	}
+	permanent := applyErr != nil && sources.Permanent(applyErr)
+	finish := s.CompleteJob
+	if permanent {
+		finish = s.SkipJob
+	}
+	if err := finish(context.WithoutCancel(ctx), watch, l.Source, l.ID, autoApplyJob, generation, "auto_apply", key, applyErr); err != nil {
+		return false, false, "", err
+	}
+	if len(removed) > 0 {
+		note = fmt.Sprintf("🗑 Removed %d request(s) on %s that could no longer get a viewing.\n", len(removed), l.Source)
+	}
+	if permanent {
+		log.Info("automatic application skipped", "watch", watch, "listing", l.Source+"/"+l.ID, "reason", applyErr)
+		return false, false, note + "⏭ Not applied automatically: " + applyErr.Error() + "\n", nil
+	}
+	if applyErr != nil {
+		log.Warn("automatic application failed", "watch", watch, "listing", l.Source+"/"+l.ID, "err", applyErr)
+		attempts, err := s.JobAttempts(context.WithoutCancel(ctx), watch, l.Source, l.ID, autoApplyJob, generation, "auto_apply", key)
+		if err != nil {
+			return false, false, "", err
+		}
+		if attempts >= store.MaxJobAttempts {
+			return false, true, note + gaveUpNote(attempts, applyErr.Error()), nil
+		}
+		return false, false, note + "⚠️ Automatic application failed: " + applyErr.Error() + "\n", nil
+	}
+	log.Info("applied automatically", "watch", watch, "listing", l.Source+"/"+l.ID)
+	return true, false, note, nil
+}
+
+// gaveUpNote is the alert line when automatic applications stop retrying.
+func gaveUpNote(attempts int, reason string) string {
+	return fmt.Sprintf("❌ Gave up applying automatically after %d tries: %s\nApply yourself from the listing page.\n", attempts, reason)
+}
+
+// notifyWatch sends one alert event for l to each of w's providers, once
+// per provider (notification jobs). note is put before the message.
+func notifyWatch(ctx context.Context, s *store.Store, c monitor.Config, w monitor.Watch, l model.Listing, generation int, eventType, eventKey, note string) error {
+	log := logging.From(ctx)
+	for _, name := range w.Notify {
+		if err := s.QueueJob(ctx, w.Name, l.Source, l.ID, name, generation, eventType, eventKey); err != nil {
+			return err
+		}
+		claimed, err := s.ClaimJob(ctx, w.Name, l.Source, l.ID, name, generation, eventType, eventKey)
+		if err != nil {
+			return err
+		}
+		if !claimed {
+			continue
+		}
+		var details *model.RentalDetails
+		if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
+			details = &d
+		}
+		message := note + alert.Format(w.Name, eventType, eventKey, l, details)
+		sendErr := sendNotification(ctx, c.Providers[name], message)
+		// Record the outcome even if Ctrl+C arrived during Send:
+		// a job left "sending" would be resent after 3 minutes.
+		if err := s.CompleteJob(context.WithoutCancel(ctx), w.Name, l.Source, l.ID, name, generation, eventType, eventKey, sendErr); err != nil {
+			return err
+		}
+		if sendErr != nil {
+			log.Error("notification failed", "watch", w.Name, "provider", name, "event", eventType, "listing", l.Source+"/"+l.ID, "err", sendErr)
+		} else {
+			log.Info("notification sent", "watch", w.Name, "provider", name, "event", eventType, "listing", l.Source+"/"+l.ID)
+		}
 	}
 	return nil
 }

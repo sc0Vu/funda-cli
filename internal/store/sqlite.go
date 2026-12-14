@@ -201,7 +201,8 @@ func (s *Store) initLifecycle() error {
  CREATE INDEX IF NOT EXISTS idx_notification_jobs_due ON notification_jobs(status,next_attempt_at);
  CREATE TABLE IF NOT EXISTS price_drop_events(source TEXT NOT NULL,listing_id TEXT NOT NULL,event_key TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(source,listing_id,event_key));
  CREATE TABLE IF NOT EXISTS applications(source TEXT NOT NULL,listing_id TEXT NOT NULL,applied_at TEXT NOT NULL,PRIMARY KEY(source,listing_id));
- CREATE TABLE IF NOT EXISTS apply_fields(host TEXT NOT NULL,field TEXT NOT NULL,value TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(host,field));`)
+ CREATE TABLE IF NOT EXISTS apply_fields(host TEXT NOT NULL,field TEXT NOT NULL,value TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(host,field));
+ CREATE TABLE IF NOT EXISTS agent_heartbeat(id INTEGER PRIMARY KEY CHECK(id=1),last_poll_at TEXT,offline_alerted_at TEXT);`)
 	return err
 }
 
@@ -957,11 +958,36 @@ type Application struct {
 	URL       string  `json:"url"`
 }
 
+// OpenApplications lists recorded applications of source whose listing is
+// not confirmed removed or unavailable, newest first: the ones that still
+// hold a slot on sites that cap open applications.
+func (s *Store) OpenApplications(ctx context.Context, source string) ([]Application, error) {
+	all, err := s.applications(ctx, ` WHERE a.source=? AND COALESCE(lc.availability_status,'') NOT IN ('removed','unavailable')`, source)
+	return all, err
+}
+
+// DeleteApplication forgets a recorded application, after the user
+// withdrew it on the site. It reports whether one was recorded.
+func (s *Store) DeleteApplication(ctx context.Context, source, id string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM applications WHERE source=? AND listing_id=?`, source, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // Applications lists recorded applications, newest first.
 func (s *Store) Applications(ctx context.Context) ([]Application, error) {
+	return s.applications(ctx, "")
+}
+
+func (s *Store) applications(ctx context.Context, where string, args ...any) ([]Application, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT a.source,a.listing_id,a.applied_at,COALESCE(l.address,''),COALESCE(l.city,r.city,''),COALESCE(l.price,0),COALESCE(l.url,r.url,'')
  FROM applications a LEFT JOIN listings l ON l.source=a.source AND l.id=a.listing_id
- LEFT JOIN listing_refs r ON r.source=a.source AND r.id=a.listing_id ORDER BY a.applied_at DESC,a.source,a.listing_id`)
+ LEFT JOIN listing_refs r ON r.source=a.source AND r.id=a.listing_id
+ LEFT JOIN listing_lifecycle lc ON lc.source=a.source AND lc.listing_id=a.listing_id`+where+`
+ ORDER BY a.applied_at DESC,a.source,a.listing_id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -988,13 +1014,21 @@ func (s *Store) QueueJob(ctx context.Context, watch, source, id, provider string
 }
 func (s *Store) ClaimJob(ctx context.Context, watch, source, id, provider string, gen int, eventType, eventKey string) (bool, error) {
 	now := ts(time.Now())
-	res, err := s.db.ExecContext(ctx, `UPDATE notification_jobs SET status='sending',claimed_until=? WHERE watch_name=? AND source=? AND listing_id=? AND provider=? AND generation=? AND event_type=? AND event_key=? AND attempts<5 AND ((status IN ('pending','failed') AND (next_attempt_at IS NULL OR next_attempt_at<=?)) OR (status='sending' AND claimed_until<?))`, ts(time.Now().Add(3*time.Minute)), watch, source, id, provider, gen, eventType, eventKey, now, now)
+	res, err := s.db.ExecContext(ctx, `UPDATE notification_jobs SET status='sending',claimed_until=? WHERE watch_name=? AND source=? AND listing_id=? AND provider=? AND generation=? AND event_type=? AND event_key=? AND attempts<`+maxAttemptsSQL+` AND ((status IN ('pending','failed') AND (next_attempt_at IS NULL OR next_attempt_at<=?)) OR (status='sending' AND claimed_until<?))`, ts(time.Now().Add(3*time.Minute)), watch, source, id, provider, gen, eventType, eventKey, now, now)
 	if err != nil {
 		return false, err
 	}
 	n, err := res.RowsAffected()
 	return n == 1, err
 }
+
+// SkipJob ends a job for good: status "skipped" is never claimed again.
+// reason says why (e.g. an automatic application the site will not take).
+func (s *Store) SkipJob(ctx context.Context, watch, source, id, provider string, gen int, eventType, eventKey string, reason error) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE notification_jobs SET status='skipped',attempts=attempts+1,last_error=?,next_attempt_at=NULL,claimed_until=NULL WHERE watch_name=? AND source=? AND listing_id=? AND provider=? AND generation=? AND event_type=? AND event_key=?`, reason.Error(), watch, source, id, provider, gen, eventType, eventKey)
+	return err
+}
+
 func (s *Store) CompleteJob(ctx context.Context, watch, source, id, provider string, gen int, eventType, eventKey string, sendErr error) error {
 	status, msg := "sent", ""
 	var next any

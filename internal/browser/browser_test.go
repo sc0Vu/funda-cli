@@ -65,3 +65,15 @@ document.addEventListener('DOMContentLoaded', () => {
 		t.Fatalf("profile folder not used: %v", err)
 	}
 }
+
+func TestProfileInUse(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"chrome failed to start:\nOpening in existing browser session.":                                                           true,
+		"chrome failed to start:\n[1:2:ERROR:process_singleton_posix.cc:349] Failed to create /p/SingletonLock: File exists (17)": true,
+		"exec: \"google-chrome\": executable file not found in $PATH":                                                             false,
+	} {
+		if got := profileInUse(msg); got != want {
+			t.Errorf("%q: %v", msg, got)
+		}
+	}
+}

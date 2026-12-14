@@ -54,6 +54,12 @@ func (a App) Run(ctx context.Context, args []string) error {
 		return runSearch(ctx, s, args[1:])
 	case "serve":
 		return runServe(ctx, s, args[1:])
+	case "agent":
+		return runAgent(ctx, args[1:])
+	case "app":
+		return runDesktopApp(ctx, s, args[1:])
+	case "service":
+		return runService(ctx, args[1:])
 	case "view":
 		return runView(ctx, s, args[1:])
 	case "map":
@@ -66,6 +72,9 @@ func (a App) Run(ctx context.Context, args []string) error {
 		}
 		if len(args) > 1 && args[1] == "fields" {
 			return runApplyFields(ctx, s, args[2:])
+		}
+		if len(args) > 1 && args[1] == "remove" {
+			return runApplyRemove(ctx, s, args[2:])
 		}
 		return runApply(ctx, s, args[1:])
 	case "help", "-h", "--help":
@@ -558,6 +567,12 @@ Commands:
   funda apply   [--config monitor.json] [--source NAME] [--no-browser] <listing-id>
                                        fill a listing's contact form in Chrome; you send it
   funda apply list [--json]            listings you applied to
+  funda apply remove [--source S] [--site [--force]] ID
+  funda agent [--server URL] [--config FILE] [--once]   run automatic applications for a funda serve
+  funda app [--config FILE] [--watch]   open the web UI in its own app window
+  funda service install|status|uninstall [--agent]   run the monitor or agent in the background
+                                       forget an application; --site also removes it
+                                       on the site (MVGM), after asking
   funda apply fields [--host H] [--clear] [--json]
                                        form values remembered from your applications
   funda version                        print the version

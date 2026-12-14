@@ -22,10 +22,33 @@ import (
 // Profile is the applicant's details, set in the monitor config's "apply"
 // section. Message is a template; see Render for its placeholders.
 type Profile struct {
-	Name    string `json:"name"`
-	Email   string `json:"email"`
-	Phone   string `json:"phone,omitempty"`
-	Message string `json:"message"`
+	Name string `json:"name"`
+	// FirstName and LastName are for forms with separate name fields.
+	// Without them Name is split at its first space ("Yu Chieh Hsieh"
+	// gives "Yu" and "Chieh Hsieh"), which is wrong for some names.
+	FirstName string `json:"first_name,omitempty"`
+	LastName  string `json:"last_name,omitempty"`
+	Email     string `json:"email"`
+	Phone     string `json:"phone,omitempty"`
+	Message   string `json:"message"`
+	// Residence and AutoConsent are only used by automatic applications
+	// (model.Applicant). Residence: "nl", "eu" or "non_eu".
+	Residence   string `json:"residence,omitempty"`
+	AutoConsent bool   `json:"auto_consent,omitempty"`
+}
+
+// Applicant returns what automatic applications may send. The name is
+// split like FillScript does when first_name/last_name are not set.
+func (p Profile) Applicant() model.Applicant {
+	first, last, _ := strings.Cut(strings.TrimSpace(p.Name), " ")
+	if f := strings.TrimSpace(p.FirstName); f != "" {
+		first = f
+	}
+	if l := strings.TrimSpace(p.LastName); l != "" {
+		last = l
+	}
+	return model.Applicant{FirstName: first, LastName: strings.TrimSpace(last), Email: strings.TrimSpace(p.Email),
+		Phone: strings.TrimSpace(p.Phone), Residence: p.Residence, Consent: p.AutoConsent}
 }
 
 // Validate reports a missing or malformed field.
@@ -38,6 +61,11 @@ func (p Profile) Validate() error {
 	}
 	if strings.TrimSpace(p.Message) == "" {
 		return fmt.Errorf("apply: message is required")
+	}
+	switch p.Residence {
+	case "", "nl", "eu", "non_eu":
+	default:
+		return fmt.Errorf("apply: residence must be nl, eu or non_eu")
 	}
 	return nil
 }
@@ -83,6 +111,9 @@ const (
 	fullNamePattern  = `voor-?\s*en\s*achter|volledige\s*naam|full\s*-?name|first\s*(and|&)\s*last`
 	firstNamePattern = `first|voornaam|given`
 	lastNamePattern  = `last|achternaam|family|surname`
+	// namePartPattern marks name parts the profile has no value for
+	// (tussenvoegsel, initials); they are left alone, not given a name.
+	namePartPattern = `tussenvoegsel|prefix|voorletter|initials|middle`
 	// namePattern is the fallback for any other field about a name.
 	namePattern = `(^|[^a-z])(name|naam)([^a-z]|$)`
 )
@@ -106,6 +137,12 @@ const fillWindowMS = 60000
 // fields and textareas are never reported or restored.
 func FillScript(p Profile, message string, saved map[string]map[string]string) (string, error) {
 	first, last, _ := strings.Cut(strings.TrimSpace(p.Name), " ")
+	if f := strings.TrimSpace(p.FirstName); f != "" {
+		first = f
+	}
+	if l := strings.TrimSpace(p.LastName); l != "" {
+		last = l
+	}
 	values, err := json.Marshal(map[string]string{
 		"name": p.Name, "first": first, "last": strings.TrimSpace(last),
 		"email": p.Email, "phone": p.Phone, "message": message,
@@ -122,7 +159,7 @@ func FillScript(p Profile, message string, saved map[string]map[string]string) (
 	}
 	rules, err := json.Marshal(map[string]string{
 		"captcha": captchaPattern, "full": fullNamePattern, "first": firstNamePattern,
-		"last": lastNamePattern, "name": namePattern,
+		"last": lastNamePattern, "name": namePattern, "part": namePartPattern,
 	})
 	if err != nil {
 		return "", err
@@ -181,20 +218,33 @@ const fillScript = `(() => {
   let messageField = null;
   const parts = el => [el.name, el.id, el.getAttribute('autocomplete'), el.placeholder, label(el)]
     .map(s => (s || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
-  const nameValue = el => {
+  const nameKind = el => {
     const ps = parts(el);
-    if (ps.some(p => rules.full.test(p))) return v.name;
-    if (ps.some(p => rules.first.test(p))) return v.first;
-    if (ps.some(p => rules.last.test(p))) return v.last;
-    if (ps.some(p => rules.name.test(p))) return hasLastField(el) ? v.first : v.name;
+    if (ps.some(p => rules.part.test(p))) return '';
+    if (ps.some(p => rules.full.test(p))) return 'name';
+    if (ps.some(p => rules.first.test(p))) return 'first';
+    if (ps.some(p => rules.last.test(p))) return 'last';
+    if (ps.some(p => rules.name.test(p))) return hasLastField(el) ? 'first' : 'name';
     return '';
+  };
+  // Each profile value goes into one field per form, the first eligible
+  // one: a form that also asks for a co-tenant's name, phone or email
+  // (shown later) keeps those fields empty.
+  const assigned = new Map();
+  const claim = (el, kind) => {
+    const scope = el.form || document;
+    if (!assigned.has(scope)) assigned.set(scope, new Map());
+    const m = assigned.get(scope), cur = m.get(kind);
+    if (cur && cur !== el && cur.isConnected && eligible(cur)) return false;
+    m.set(kind, el);
+    return true;
   };
   // hasLastField reports whether el's form (or the page, for fields outside
   // a form) has another field for the last name.
   const hasLastField = el => {
     const scope = el.form || document;
     return [...scope.querySelectorAll('input')].some(o => o !== el &&
-      parts(o).some(p => rules.last.test(p) && !rules.full.test(p)));
+      parts(o).some(p => rules.last.test(p) && !rules.full.test(p) && !rules.part.test(p)));
   };
   const fillProfile = () => {
     if (messageField && !messageField.isConnected) messageField = null;
@@ -207,10 +257,12 @@ const fillScript = `(() => {
       }
       if (el instanceof HTMLSelectElement) continue;
       const k = key(el), t = (el.type || 'text').toLowerCase();
-      if (t === 'email' || /e-?mail/.test(k)) set(el, v.email);
-      else if (t === 'tel' || /phone|telefoon|tel-national|mobiel|mobile/.test(k)) set(el, v.phone);
+      let kind = '';
+      if (t === 'email' || /e-?mail/.test(k)) kind = 'email';
+      else if (t === 'tel' || /phone|telefoon|tel-national|mobiel|mobile/.test(k)) kind = 'phone';
       else if (t !== 'text') continue;
-      else set(el, nameValue(el));
+      else kind = nameKind(el);
+      if (kind && claim(el, kind)) set(el, v[kind]);
     }
   };
   const fillSaved = () => {
@@ -236,8 +288,10 @@ const fillScript = `(() => {
   // "funda --log-level debug apply", whenever the set of fields changes.
   let lastReport = '';
   const describe = () => {
-    const summary = fields().map(el => [el.tagName.toLowerCase(), el.type || '', el.name || '-', el.id || '-',
-      label(el).replace(/\s+/g, ' ').trim().slice(0, 60) || el.placeholder || '-', el.form ? 'form' : 'no-form'].join('|')).join('\n').slice(0, 4000);
+    // Visible fields only: tracking pixels add dozens of hidden inputs.
+    // Wizard steps that are hidden tabs are reported when they show.
+    const summary = fields().filter(eligible).map(el => [el.tagName.toLowerCase(), el.type || '', el.name || '-', el.id || '-',
+      label(el).replace(/\s+/g, ' ').trim().slice(0, 60) || el.placeholder || '-', el.form ? 'form' : 'no-form'].join('|')).join('\n').slice(0, 16000);
     if (summary !== lastReport) { lastReport = summary; report({ kind: 'form', host: location.hostname, fields: summary }); }
   };
   const fill = () => { fillProfile(); fillSaved(); };
@@ -307,7 +361,7 @@ func ParseFormReport(payload string) (host, fields string, ok bool) {
 		Host   string `json:"host"`
 		Fields string `json:"fields"`
 	}
-	if json.Unmarshal([]byte(payload), &r) != nil || r.Kind != "form" || len(r.Host) > 253 || len(r.Fields) > 8000 {
+	if json.Unmarshal([]byte(payload), &r) != nil || r.Kind != "form" || len(r.Host) > 253 || len(r.Fields) > 20000 {
 		return "", "", false
 	}
 	return r.Host, r.Fields, true

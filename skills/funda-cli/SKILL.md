@@ -80,6 +80,17 @@ JSON API (no authentication; keep it on localhost). `GET
 `/api/v1/watches`, `/api/v1/watches/{name}/matches`,
 `/api/v1/notifications` (`watch`, `status`, `limit`, `offset`) and
 `/api/v1/monitor`; `--watch` runs the monitor loop in the same process.
+`--allow-host NAME[,NAME]` accepts extra Host names (e.g. a Tailscale
+`tailscale serve` name for phone access). `funda app [--config FILE]
+[--watch]` opens the same UI in its own Chrome app window, starting a
+server if none runs on `--addr` and stopping it when the window quits.
+`funda service install|status|uninstall [--agent] [--config FILE]
+[--print]` runs `serve --watch` (or `agent`) as a login service (launchd
+on macOS, systemd user unit on Linux), copying the env vars the config
+names into it; install it only when the user asks, after `--print`.
+To write a `monitor.yaml` without editing YAML, point the user to the
+watch editor at https://sc0vu.github.io/funda-cli/watch-editor.html
+(runs in the browser, downloads the file).
 
 City is the place on the listing, often a suburb: postcodes 1181-1189 are
 `amstelveen`, not `amsterdam`. Combine `--postcode` without `--city` when
@@ -124,7 +135,10 @@ types in Greystar buildings, not single flats; their postcode is the
 building's, so postcode ranges match whole buildings. OurDomain Bullewijk
 is the exception: one listing per flat (IDs like
 `amsterdam-bullewijk-15-a7`) with real status, size and energy label, and
-`funda apply` opens the flat's Presendoo contact form.
+`funda apply` opens the flat's Presendoo contact form. `funda apply --auto`
+also works for Bullewijk flats if the apply section sets `residence`
+(nl/eu/non_eu) and `auto_consent: true`; that consent includes an EDR
+credit check, so never set it for the user without asking.
 
 ## Rules for agents
 
@@ -137,7 +151,28 @@ is the exception: one listing per flat (IDs like
 - `funda game ...` is interactive; do not run it.
 - `funda apply <id>` opens Chrome for the user to send an application
   themselves and waits for them at a prompt; run it only when the user asks.
-  It never submits the form. `funda apply --no-browser <id>` prints the
+  It never submits the form. MVGM opens its viewing-request form, which
+  needs the user's ikwilhuren.nu login in apply's Chrome window. The
+  `apply` config takes optional `first_name`/`last_name`. MVGM allows 5
+  open requests: `apply` warns at 5 recorded open ones; after the user
+  removes one at ikwilhuren.nu/mijnwoning/, `funda apply remove --source
+  mvgm <id>` forgets it locally. `--site` also removes it on ikwilhuren.nu
+  after a y/N prompt (irreversible; refuses requests in a draw without
+  `--force`); run it only when the user names the listing and asks.
+  `funda apply --auto <id>` (MVGM only) SENDS a viewing request without
+  the user, using details saved in their ikwilhuren.nu account, and may
+  first remove cards that can no longer get a viewing (lost draws,
+  listings with no viewings left, interest-only entries). It skips
+  listings MVGM marks as having many viewing requests; run it
+  only when the user asks for that listing. `--dry-run` sends and removes
+  nothing. Watch field `auto_apply: true` does it for each new MVGM match;
+  add it only when the user asks. With a config `agent: {token_env: ...}`
+  the monitor queues those applications and `funda agent --server URL`
+  (token in `FUNDA_AGENT_TOKEN`) on a machine with Chrome sends them; it
+  runs until stopped, so start it only when the user asks. Alerts: one
+  after the 5th failed try, and one when queued applications waited
+  `agent.offline_after` (default 30m) with no agent asking for work.
+  `funda apply --no-browser <id>` prints the
   message from the config's `apply` template; `funda apply list --json`
   lists recorded applications (`source`, `listing_id`, `applied_at`,
   `address`, `city`, `price`, `url`). Watches skip applied listings.

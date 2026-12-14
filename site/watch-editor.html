@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#090d13" />
+  <meta name="description" content="Create and edit funda-cli watches in your browser and download monitor.yaml. Nothing leaves your browser." />
+  <title>Watch editor · funda-cli</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./watch-editor.css" />
+  <script src="./wasm_exec.js" defer></script>
+  <script src="./watch-editor.js" defer></script>
+</head>
+<body>
+  <div class="noise" aria-hidden="true"></div>
+  <header class="site-header" id="top">
+    <div class="container nav-wrap">
+      <a class="brand" href="./" aria-label="funda-cli home"><span class="brand-mark">⌂</span><span>funda<span class="brand-muted">.cli</span></span></a>
+      <nav class="desktop-nav" aria-label="Main navigation">
+        <a href="./#features">Features</a><a href="./#demo">Demo</a><a href="./watch-editor.html" aria-current="page">Watch editor</a><a href="./#install">Get started</a>
+      </nav>
+    </div>
+  </header>
+  <main class="container we">
+    <div class="we-intro">
+      <div class="section-kicker">WATCH EDITOR</div>
+      <h1>Build your <span class="gradient-text">monitor.yaml</span></h1>
+      <p>Create or edit the watches <code>funda watch</code> and <code>funda serve --watch</code> check, then download the file.
+        Everything runs in your browser: nothing is uploaded, and your draft is saved only on this device.
+        Secrets never go in the file: providers name the environment variables that hold them.</p>
+      <div class="we-actions">
+        <label class="btn btn-secondary we-file">Open a file…<input type="file" id="we-open" accept=".yaml,.yml,.json" hidden /></label>
+        <button class="btn btn-secondary" type="button" id="we-example">Start from the example</button>
+        <button class="btn btn-secondary" type="button" id="we-reset">Start empty</button>
+      </div>
+      <p class="we-status" id="we-status" role="status"></p>
+    </div>
+
+    <div class="we-layout">
+      <div class="we-form">
+        <section class="we-card">
+          <div class="we-card-head"><h2>Watches</h2><button class="btn btn-primary we-small" type="button" id="we-add-watch">Add watch</button></div>
+          <p class="we-hint">A watch is one rule: a source, one or more cities, and filters. New and reopened matches are sent to the watch's providers.</p>
+          <div id="we-watches"></div>
+        </section>
+
+        <section class="we-card">
+          <div class="we-card-head"><h2>Notification providers</h2>
+            <div class="we-row"><select id="we-provider-type" aria-label="Provider type"><option value="telegram">Telegram</option><option value="smtp">Email (SMTP)</option><option value="webhook">Webhook</option></select>
+              <button class="btn btn-secondary we-small" type="button" id="we-add-provider">Add provider</button></div></div>
+          <p class="we-hint">Fields ending in <code>_env</code> are the names of environment variables, e.g. <code>TELEGRAM_BOT_TOKEN</code>, not the secrets themselves.</p>
+          <div id="we-providers"></div>
+        </section>
+
+        <section class="we-card">
+          <h2>Monitor settings</h2>
+          <div class="we-grid" id="we-settings"></div>
+        </section>
+
+        <section class="we-card">
+          <h2>Apply details <span class="we-optional">optional</span></h2>
+          <p class="we-hint">Used by <code>funda apply</code> to prefill contact forms, and by automatic applications. Leave off to keep personal details out of the file.</p>
+          <div id="we-apply"></div>
+        </section>
+
+        <section class="we-card">
+          <h2>Agent <span class="we-optional">optional</span></h2>
+          <p class="we-hint">Let a desktop running <code>funda agent</code> send automatic applications when the monitor runs without Chrome.</p>
+          <div id="we-agent"></div>
+        </section>
+      </div>
+
+      <aside class="we-output">
+        <div class="we-card we-sticky">
+          <div class="we-card-head"><h2>monitor.yaml</h2>
+            <div class="we-row">
+              <button class="btn btn-secondary we-small" type="button" id="we-copy">Copy</button>
+              <button class="btn btn-secondary we-small" type="button" id="we-download-json">JSON</button>
+              <button class="btn btn-primary we-small" type="button" id="we-download">Download</button>
+            </div></div>
+          <ul class="we-problems" id="we-problems" aria-live="polite"></ul>
+          <pre class="we-yaml" id="we-yaml"></pre>
+          <p class="we-hint">Then run <code>funda watch list --config monitor.yaml</code> to check it, and <code>funda serve --config monitor.yaml --watch</code>.</p>
+        </div>
+      </aside>
+    </div>
+  </main>
+  <footer class="footer"><div class="container footer-inner"><a class="brand" href="./"><span class="brand-mark">⌂</span><span>funda<span class="brand-muted">.cli</span></span></a><span>Made with Go. Built for the search.</span><a href="https://github.com/sc0vu/funda-cli" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div><div class="container disclaimer">Independent open-source project. Not affiliated with Funda or MVGM.</div></footer>
+</body>
+</html>

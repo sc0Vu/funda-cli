@@ -20,3 +20,17 @@
 .notify-link{color:var(--blue);overflow-wrap:anywhere}
 .notify-bubble time{position:absolute;right:12px;bottom:6px;font-size:10px;color:#748690}
 @media(max-width:860px){.notify-showcase{grid-template-columns:1fr;gap:30px;margin-top:60px}.notify-copy h3{font-size:28px}.notify-bubble{max-width:100%}}
+
+.ui-section .section-heading code{background:#ffffff0d;border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-size:.9em}
+.ui-tabs{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ui-tabs input{position:absolute;opacity:0;pointer-events:none}
+.ui-tabs label{cursor:pointer;border:1px solid var(--line);border-radius:99px;padding:8px 16px;color:var(--muted);font-size:14px;transition:.15s}
+.ui-tabs label:hover{color:var(--text)}
+.ui-tabs input:checked+label{color:#0b1015;background:var(--lime);border-color:var(--lime);font-weight:600}
+.ui-tabs input:focus-visible+label{outline:2px solid var(--lime);outline-offset:2px}
+.ui-frame{flex-basis:100%;margin-top:14px;border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--panel);box-shadow:0 30px 80px #0008}
+.ui-frame .terminal-top{border-bottom:1px solid var(--line)}
+.ui-shot{display:none;width:100%;height:auto}
+#ui-tab-list:checked~.ui-frame .ui-shot-list,#ui-tab-map:checked~.ui-frame .ui-shot-map,#ui-tab-detail:checked~.ui-frame .ui-shot-detail,#ui-tab-alerts:checked~.ui-frame .ui-shot-alerts{display:block}
+.ui-note{color:var(--muted);font-size:13px;margin-top:10px}
+.term-apply{margin-top:6px}

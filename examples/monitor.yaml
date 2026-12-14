@@ -38,6 +38,16 @@ watches:
     max_price: 1500
     notify: [telegram_personal]
 
+  # MVGM (ikwilhuren.nu). auto_apply: true would send a viewing request to
+  # each new match by itself; read MVGM.md "Apply automatically" first.
+  - name: utrecht-rent-mvgm
+    source: mvgm
+    category: rent
+    city: utrecht
+    max_price: 1600
+    notify: [telegram_personal]
+    # auto_apply: true
+
   # Vesteda pages have no postcode: filter by city only.
   - name: utrecht-rent-vesteda
     source: vesteda
@@ -59,10 +69,20 @@ watches:
 # {phone}, {address}, {postcode}, {city}, {price}, {url}. Other fields you
 # fill in by hand (income, household size, ...) are remembered per site
 # after you confirm the application; see "funda apply fields".
+# Optional: let a desktop running `funda agent` send automatic applications
+# (watches with auto_apply) when this monitor runs without Chrome.
+# agent:
+#   token_env: FUNDA_AGENT_TOKEN
+#   offline_after: 30m   # alert once if queued applications wait this long with no agent
+
 # apply:
 #   name: Sam de Vries
+#   first_name: Sam        # optional, for separate first/last name fields
+#   last_name: de Vries
 #   email: sam@example.org
 #   phone: "0612345678"
+#   residence: nl          # Presendoo auto-apply: nl, eu or non_eu
+#   auto_consent: true     # Presendoo auto-apply: consent incl. EDR credit check
 #   message: |
 #     Dear landlord, I would like to view {address} in {city}.
 #     Kind regards, {name}

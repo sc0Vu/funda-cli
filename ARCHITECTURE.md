@@ -39,24 +39,24 @@ All HTTP to listing sources goes through `internal/client`, which wraps
 |---|---|
 | `cmd/funda` | CLI entry point, `version`, `health` subcommand and optional HTTP health server. |
 | `cmd/funda-wasm` | WebAssembly entry point; exposes `fundaExec` to `site/demo.js`. |
-| `internal/app` | Command parsing and orchestration for every subcommand, including the monitor cycle (`monitor.go`) and games (`game.go`). |
-| `internal/api` | `funda serve`: read-only JSON API under `/api/v1/` (listings, watches and their matches, alert history, monitor state) and the web UI (`ui/`, plain JS plus vendored Leaflet, embedded in the binary). No authentication; one middleware wraps every request. `serve --watch` runs `watchLoop` from `internal/app` in a goroutine and reports it through `Server.Monitor`. |
+| `internal/app` | Command parsing and orchestration for every subcommand, including the monitor cycle (`monitor.go`, which also runs watches' `auto_apply` as notification jobs of provider `auto_apply`), games (`game.go`) and the apply flow shared by the CLI and the web UI (`applyflow.go`: prefilled apply, automatic apply, site removal) and remote apply agents (`agent.go`: the queue behind `/api/v1/agent/*` and the `funda agent` client). |
+| `internal/api` | `funda serve`: JSON API under `/api/v1/` (listings, watches and their matches, alert history, monitor state, and apply actions through the `Actions` interface: apply, applications, forget, remove on site, automatic apply; state-changing requests need the `X-Funda-Action: 1` header and a same-host `Origin`) and the web UI (`ui/`, plain JS plus vendored Leaflet, embedded in the binary). No authentication; one middleware wraps every request. `serve --watch` runs `watchLoop` from `internal/app` in a goroutine and reports it through `Server.Monitor`. The UI is an installable web app (`manifest.webmanifest`, `service-worker.js` caching only the UI shell, never `/api/`). `funda app` (`internal/app/desktop.go`) opens it in a Chrome app window with its own profile (`app-profile`, never apply's); `make app` wraps that in `Funda.app` (`scripts/macos-app.sh`, `packaging/macos/`). `funda service` (`internal/app/service.go`) installs `serve --watch` or `agent` as a launchd LaunchAgent or systemd user unit. |
 | `internal/model` | Shared types (`Listing`, `ListingRef`, `RentalDetails`), Funda JSON response parsing, postcode parsing/matching. No internal imports. |
 | `internal/store` | SQLite access (`modernc.org/sqlite`): schema, additive migrations, search, lifecycle, notification jobs, check lock, recorded applications and remembered form values (`apply_fields`). |
 | `internal/sources` | Source registry: the `Source` interface (`Sync`, `Fetch`, categories, city-scoped or nationwide) and adapters for Funda and MVGM. Every command and the monitor look sources up here. |
 | `internal/kamernet`, `internal/housinganywhere`, `internal/vesteda`, `internal/canvas`, `internal/ourdomain` | Further rental sources (see `SOURCES.md`). |
 | `internal/sitemap` | Funda sitemap discovery. |
 | `internal/enrich` | Funda listing-detail fetch. |
-| `internal/mvgm` | MVGM discovery and detail parsing. |
+| `internal/mvgm` | MVGM discovery and detail parsing; `/mijnwoning/` request cards and site removal (`withdraw.go`); automatic viewing requests (`autoapply.go`: skip popular listings, remove cards that cannot get a viewing, walk the 4-step form). |
 | `internal/client` | Browser-impersonating HTTP client. |
 | `internal/alert` | Pure alert-message formatter shared by the monitor and the browser demo (`notify` command). |
 | `internal/logging` | Logger setup (`log/slog`, text or JSON, level from `--log-level`/`FUNDA_LOG_LEVEL`, with per-component overrides such as `info,client=debug`), a `Logger` interface, and context helpers `WithLogger`/`From`/`For` (`For` tags a logger with a component: `client`, `sync` or `monitor`). |
 | `internal/monitor` | Monitor config loading/validation (JSON or YAML) and notification providers. |
-| `internal/apply` | Applicant profile (`apply` config section), message templates, the contact-form fill script (profile values, then values remembered per host; reports fields the user changes by hand), and the browser profile folder. Never submits. |
-| `internal/browser` | Opens a visible Chrome window (`chromedp`, pure Go) with a persistent profile, a script that runs on each page in an isolated JavaScript world, and a binding that passes the script's reports back to Go. Used only by `apply`. |
+| `internal/apply` | Applicant profile (`apply` config section), message templates, the contact-form fill script (profile values, then values remembered per host; reports fields the user changes by hand), and the browser profile folder. Never submits; automatic sending lives in the sources (`sources.AutoApplier`). |
+| `internal/browser` | Opens a visible Chrome window (`chromedp`, pure Go) with a persistent profile, a script that runs on each page in an isolated JavaScript world, and a binding that passes the script's reports back to Go. Used by `apply`, site removal and automatic apply. |
 | `internal/game`, `internal/gameimage` | Offline price-guessing and House Hunter games, saves, history, optional photos. |
 | `internal/termmap` | Terminal map rendering from Overpass data. |
-| `internal/webdemo` | Offline command interpreter over fictional data for the browser demo (`search`, `show`, `guess`, `notify`). Must not import `store`, `client` or `app`. |
+| `internal/webdemo` | Offline command interpreter over fictional data for the browser demo (`search`, `show`, `guess`, `notify`), plus the site watch editor's helpers (`ConfigToJSON` for YAML import, `Postcodes`; `site/watch-editor.js`, whose source list `internal/sources/site_test.go` checks). Must not import `store`, `client` or `app`. |
 | `site/` | Static GitHub Pages site and browser terminal demo. |
 
 ## Database

@@ -15,6 +15,7 @@ import (
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
+	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 )
 
@@ -74,6 +75,7 @@ func Open(ctx context.Context, url, profileDir string, opts Options) (*Session, 
 		}
 		return nil, fmt.Errorf("start Chrome (is Chrome or Chromium installed?): %w", err)
 	}
+	closeStartTab(tabCtx)
 	if opts.Binding != "" && opts.OnBinding != nil {
 		calls := chromedp.Events(tabCtx, runtime.BindingCalled)
 		go func() {
@@ -92,6 +94,44 @@ func Open(ctx context.Context, url, profileDir string, opts Options) (*Session, 
 		return nil, fmt.Errorf("open %s: %w", url, err)
 	}
 	return s, nil
+}
+
+// closeStartTab closes the about:blank tab Chrome opens at start next to
+// the session's own tab, so closing the session's tab closes the window
+// instead of leaving an empty one behind.
+func closeStartTab(ctx context.Context) {
+	c := chromedp.FromContext(ctx)
+	if c == nil || c.Target == nil {
+		return
+	}
+	infos, err := chromedp.Targets(ctx)
+	if err != nil {
+		return
+	}
+	for _, t := range infos {
+		if t.Type == "page" && t.TargetID != c.Target.TargetID && t.URL == "about:blank" {
+			_, _ = chromedp.CallBrowser(ctx, target.CloseTarget, target.CloseTargetParams{TargetID: t.TargetID})
+		}
+	}
+}
+
+// Done returns a channel that closes when the session's tab is gone: the
+// user closed it or the window, or Chrome quit.
+func (s *Session) Done() <-chan struct{} {
+	done := make(chan struct{})
+	detached, err := chromedp.Detached(s.ctx)
+	if err != nil {
+		close(done)
+		return done
+	}
+	go func() {
+		defer close(done)
+		select {
+		case <-detached: // tab closed
+		case <-s.ctx.Done(): // Chrome quit, or the session was closed
+		}
+	}()
+	return done
 }
 
 // Context returns the chromedp context of the window's tab, for running

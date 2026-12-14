@@ -44,6 +44,7 @@ func prepareApply(ctx context.Context, s *store.Store, p apply.Profile, l model.
 type applySession struct {
 	session *browser.Session
 	entered apply.Fields
+	ended   sync.Once
 }
 
 // openApply opens target in apply's Chrome profile with the fill script.
@@ -204,7 +205,25 @@ func (u *uiActions) Apply(ctx context.Context, source, id string) (api.ApplyStar
 	u.mu.Lock()
 	u.applying[key] = a
 	u.mu.Unlock()
+	// Closing the window ends the session too: Chrome quits and other
+	// actions can use the browser. The session stays listed, so I sent
+	// it / Not sent still record the typed fields.
+	go func() {
+		select {
+		case <-a.session.Done():
+			u.endApply(a)
+		case <-u.ctx.Done():
+		}
+	}()
 	return api.ApplyStarted{Source: l.Source, ID: l.ID, Target: target, Message: message, Limit: lim}, nil
+}
+
+// endApply closes a's window and frees the browser, once.
+func (u *uiActions) endApply(a *applySession) {
+	a.ended.Do(func() {
+		a.session.Close()
+		u.release()
+	})
 }
 
 // FinishApply closes the window; sent records the application.
@@ -215,8 +234,7 @@ func (u *uiActions) FinishApply(ctx context.Context, source, id string, sent boo
 	delete(u.applying, key)
 	u.mu.Unlock()
 	if a != nil {
-		a.session.Close()
-		u.release()
+		u.endApply(a)
 	}
 	if !sent {
 		return nil, nil

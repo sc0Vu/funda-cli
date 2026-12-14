@@ -18,7 +18,8 @@ Download a prebuilt binary from
 [GitHub Releases](https://github.com/sc0Vu/funda-cli/releases): pick
 `funda_<os>_<arch>.tar.gz` (`.zip` on Windows; os is `linux`, `darwin` or
 `windows`, arch is `amd64` or `arm64`), check it against `checksums.txt`,
-extract, and put `funda` on your `PATH`.
+extract, and put `funda` on your `PATH`. On macOS you can instead download
+`Funda_macOS.zip`, the desktop app (see [Desktop and phone app](#desktop-and-phone-app)).
 
 ```bash
 curl -fsSLO https://github.com/sc0Vu/funda-cli/releases/latest/download/funda_linux_amd64.tar.gz
@@ -136,7 +137,9 @@ every pull request. To release, push a version tag (`git tag -a v1.2.3 -m
 v1.2.3 && git push origin v1.2.3`) or run **Actions > Release > Run workflow**
 with the version: CI tests it, tags the branch head if needed, creates the
 GitHub release and attaches compressed
-binaries for Linux, macOS and Windows (amd64 and arm64) plus `checksums.txt`.
+binaries for Linux, macOS and Windows (amd64 and arm64) plus `checksums.txt`,
+and `Funda_macOS.zip` (the macOS app, built on a macOS runner, with
+`Funda_macOS.zip.sha256`).
 Archive names carry no version, so `releases/latest/download/<name>` links
 always fetch the newest release.
 Build the same archives locally with `make release VERSION=vX.Y.Z`.
@@ -257,8 +260,14 @@ your computer over Tailscale (`tailscale serve 8787` gives an HTTPS name),
 start the server with `--allow-host your-mac.tailnet.ts.net`, and use **Add
 to Home Screen**. The server has no login: never expose it to the internet.
 
-On macOS, `make app` builds `dist/Funda.app` (universal binary, unsigned:
-right-click, **Open** the first time). It runs `funda app` with the data
+On macOS, download `Funda_macOS.zip` from the
+[latest release](https://github.com/sc0Vu/funda-cli/releases/latest/download/Funda_macOS.zip),
+unzip it and move `Funda.app` to Applications, or build it with `make app`
+(`dist/Funda.app`). It is a universal binary signed ad hoc only, not with an
+Apple Developer ID, so macOS blocks the first launch: open **System Settings >
+Privacy & Security** and click **Open Anyway** (or right-click the app,
+**Open**). The bundle also contains the CLI at
+`Funda.app/Contents/Resources/bin/funda`. It runs `funda app` with the data
 folder `~/Library/Application Support/funda-cli/` (or `$FUNDA_HOME`): put or
 symlink `funda.db` and `monitor.yaml` there. Logs go to
 `~/Library/Logs/funda-app.log`.

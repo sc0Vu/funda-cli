@@ -2,8 +2,9 @@
 # Build Funda.app, a macOS app bundle that opens the web UI (funda app).
 # Usage: scripts/macos-app.sh VERSION OUTDIR. Needs macOS (lipo, sips,
 # iconutil). The bundle holds a universal (amd64 + arm64) funda binary,
-# pure Go (CGO_ENABLED=0). It is not signed: macOS asks once (right-click,
-# Open) before the first launch.
+# pure Go (CGO_ENABLED=0). It is signed ad hoc only (no Apple Developer
+# ID): macOS asks once before the first launch (System Settings, Privacy &
+# Security, Open Anyway; or right-click, Open).
 set -eu
 version=${1:-dev}
 out=${2:-dist}
@@ -35,4 +36,7 @@ sed "s/@VERSION@/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.pl
 plutil -lint "$app/Contents/Info.plist" >/dev/null
 cp packaging/macos/launcher.sh "$app/Contents/MacOS/Funda"
 chmod 755 "$app/Contents/MacOS/Funda" "$app/Contents/Resources/bin/funda"
+# Ad hoc signature: without any signature a downloaded app is reported as
+# "damaged" instead of "from an unidentified developer".
+codesign --force --deep --sign - "$app"
 echo "built $app"

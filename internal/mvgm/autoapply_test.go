@@ -54,6 +54,8 @@ type fakeSite struct {
 	requests []Req
 	step     int    // index into steps while on the form
 	stuckAt  string // step that does not advance
+	refused  string // the form redirects away with this alert
+	popular  string // the object page's "many viewing requests" text
 	sent     bool
 	ticked   bool
 	modal    bool
@@ -100,11 +102,19 @@ func (f *fakeSite) run(js string) (string, error) {
 		return out, nil
 	}
 	switch {
+	case strings.Contains(js, "many viewing requests|"):
+		b, _ := json.Marshal(map[string]any{"login": false, "ready": true, "popular": f.popular})
+		return string(b), nil
 	case strings.Contains(js, "requests: out"):
 		b, _ := json.Marshal(map[string]any{"login": false, "ready": true, "requests": f.requests})
 		return string(b), nil
 	case strings.Contains(js, "#naw, #woonwerk"):
 		st := map[string]any{"ready": true, "step": "", "errors": []string{}}
+		if f.refused != "" && strings.Contains(f.url, "/bezichtigingsaanvraag/") {
+			st["refused"] = f.refused
+			b, _ := json.Marshal(st)
+			return string(b), nil
+		}
 		switch {
 		case f.sent:
 			st["done"] = true
@@ -200,6 +210,18 @@ func TestAutoApply(t *testing.T) {
 	res, err = AutoApply(ctx, testListing, false, time.Hour, tidy.nav, tidy.run, noLog)
 	if err != nil || !res.Sent || res.Open != 1 || strings.Join(tidy.removed, ",") != interestHash+","+fullHash {
 		t.Errorf("tidy: res=%+v err=%v removed=%v", res, err, tidy.removed)
+	}
+
+	busy := &fakeSite{popular: "This house has many viewing requests. Increase you chance by selecting a different property."}
+	var pe PopularError
+	if _, err := AutoApply(ctx, testListing, false, time.Hour, busy.nav, busy.run, noLog); !errors.As(err, &pe) || busy.sent || strings.Contains(busy.url, "bezichtigingsaanvraag") {
+		t.Errorf("popular: %v (url %s)", err, busy.url)
+	}
+
+	gone := &fakeSite{refused: "Het object is verhuurd onder voorbehoud, bezichtigingsaanvraag momenteel niet mogelijk"}
+	var re RefusedError
+	if _, err := AutoApply(ctx, testListing, false, time.Hour, gone.nav, gone.run, noLog); !errors.As(err, &re) || !strings.Contains(re.Message, "onder voorbehoud") {
+		t.Errorf("refused: %v", err)
 	}
 
 	stuck := &fakeSite{stuckAt: "documenten"}

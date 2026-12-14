@@ -144,14 +144,27 @@ const stepJS = `(() => {
   const errors = [...document.querySelectorAll('.invalid-feedback, .alert-danger, .text-danger, .error')]
     .filter(vis).map(e => e.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 8);
   const done = /bedankt|thank you|has been received|is ontvangen/i.test(document.body.innerText) && !tab;
-  return JSON.stringify({ login, ready: document.readyState === 'complete', step: tab ? tab.id : '', errors, done });
+  // MVGM sends you elsewhere with an alert when no request is possible,
+  // e.g. "Het object is verhuurd onder voorbehoud, bezichtigingsaanvraag
+  // momenteel niet mogelijk".
+  const away = !location.pathname.startsWith('/bezichtigingsaanvraag/');
+  const alert = [...document.querySelectorAll('.alert-danger, .alert-warning')].map(e => e.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean)[0] || '';
+  return JSON.stringify({ login, ready: document.readyState === 'complete', step: tab ? tab.id : '', errors, done: done && !away,
+    refused: away && !login ? (alert || 'redirected to ' + location.href) : '' });
 })()`
 
 type formState struct {
 	Login, Ready, Done bool
 	Step               string
 	Errors             []string
+	Refused            string // the site's message when it sent us away
 }
+
+// RefusedError: MVGM does not accept a viewing request for the listing
+// now (rented subject to conditions, withdrawn, ...).
+type RefusedError struct{ Message string }
+
+func (e RefusedError) Error() string { return "mvgm: viewing request not possible: " + e.Message }
 
 func readForm(ctx context.Context, run func(string) (string, error)) (formState, error) {
 	var st formState
@@ -163,7 +176,7 @@ func readForm(ctx context.Context, run func(string) (string, error)) (formState,
 		if err := json.Unmarshal([]byte(out), &st); err != nil {
 			return false, err
 		}
-		return st.Ready && (st.Login || st.Step != "" || st.Done), nil
+		return st.Ready && (st.Login || st.Step != "" || st.Done || st.Refused != ""), nil
 	})
 	return st, err
 }
@@ -184,6 +197,8 @@ func Submit(ctx context.Context, run func(string) (string, error), hash string, 
 		switch {
 		case st.Login:
 			return errors.New("mvgm: not logged in: log in to ikwilhuren.nu in apply's Chrome window first")
+		case st.Refused != "":
+			return RefusedError{st.Refused}
 		case st.Done:
 			return nil
 		}
@@ -257,6 +272,47 @@ func (e FullError) Error() string {
 	return "mvgm: no viewings possible for this listing; MVGM registered your interest only (" + e.Status + ")"
 }
 
+// PopularError: MVGM marks the listing as having many viewing requests
+// ("This house has many viewing requests. Increase you chance by
+// selecting a different property."). AutoApply skips such listings.
+type PopularError struct{ Message string }
+
+func (e PopularError) Error() string { return "mvgm: skipped, too many viewing requests: " + e.Message }
+
+const popularJS = `(() => {
+  const login = !!document.querySelector('form#frmLogin, input[name=txtWachtwoord]');
+  const re = /many viewing requests|veel bezichtigingsaanvragen/i;
+  const hit = [...document.querySelectorAll('p, strong, span, div')].find(e => re.test(e.textContent) && ![...e.children].some(c => re.test(c.textContent)));
+  return JSON.stringify({ login, ready: document.readyState === 'complete', popular: hit ? hit.textContent.replace(/\s+/g, ' ').trim().slice(0, 300) : '' });
+})()`
+
+// popular opens the listing's object page (which, unlike the form,
+// registers nothing) and returns MVGM's "many viewing requests" text.
+func popular(ctx context.Context, listing string, nav func(string) error, run func(string) (string, error)) (string, error) {
+	u := listing
+	if !strings.HasPrefix(u, "http") {
+		u = "https://ikwilhuren.nu/object/" + strings.Trim(listing, "/") + "/"
+	}
+	if err := nav(u); err != nil {
+		return "", err
+	}
+	var page struct {
+		Login, Ready bool
+		Popular      string
+	}
+	err := waitFor(ctx, 20*time.Second, func() (bool, error) {
+		out, err := run(popularJS)
+		if err != nil {
+			return false, nil
+		}
+		if err := json.Unmarshal([]byte(out), &page); err != nil {
+			return false, err
+		}
+		return page.Ready, nil
+	})
+	return page.Popular, err
+}
+
 // AutoResult reports what AutoApply did.
 type AutoResult struct {
 	Removed []Req // cards removed: lost draws, no viewings left, interest only
@@ -268,6 +324,8 @@ type AutoResult struct {
 // clicking through the form. In apply's logged-in browser (nav opens a URL,
 // run evaluates JavaScript) it:
 //
+//  0. opens the listing page and skips it (PopularError) when MVGM says it
+//     has many viewing requests;
 //  1. reads /mijnwoning/ and removes cards that can no longer get a
 //     viewing: requests whose draw closed more than grace ago without an
 //     invitation (lost draws), listings without viewings left (interest
@@ -284,6 +342,13 @@ func AutoApply(ctx context.Context, listing string, dryRun bool, grace time.Dura
 	hash := ObjectHash(listing)
 	if hash == "" {
 		return res, fmt.Errorf("mvgm: %q is not an MVGM listing", listing)
+	}
+	msg, err := popular(ctx, listing, nav, run)
+	if err != nil {
+		return res, err
+	}
+	if msg != "" {
+		return res, PopularError{msg}
 	}
 	if err := nav(ManageURL); err != nil {
 		return res, err

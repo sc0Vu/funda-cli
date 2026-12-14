@@ -121,6 +121,14 @@ Then it clicks **Send form** and checks `/mijnwoning/` shows the request.
 If a step does not advance (something required is empty, a new document
 is asked), it stops with the site's message and sends nothing.
 
+funda first opens the listing page. When MVGM shows "This house has
+many viewing requests", funda skips the listing and sends nothing. The
+listing page is checked, not the form, because opening the form already
+registers your interest. When MVGM refuses a request (it redirects with
+a message such as "Het object is verhuurd onder voorbehoud,
+bezichtigingsaanvraag momenteel niet mogelijk"), funda stops with that
+message.
+
 Before sending, funda removes cards on `/mijnwoning/` that can no
 longer get a viewing:
 

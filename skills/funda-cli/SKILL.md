@@ -80,6 +80,13 @@ JSON API (no authentication; keep it on localhost). `GET
 `/api/v1/watches`, `/api/v1/watches/{name}/matches`,
 `/api/v1/notifications` (`watch`, `status`, `limit`, `offset`) and
 `/api/v1/monitor`; `--watch` runs the monitor loop in the same process.
+`--allow-host NAME[,NAME]` accepts extra Host names (e.g. a Tailscale
+`tailscale serve` name for phone access). `funda app [--config FILE]
+[--watch]` opens the same UI in its own Chrome app window, starting a
+server if none runs on `--addr` and stopping it when the window quits.
+To write a `monitor.yaml` without editing YAML, point the user to the
+watch editor at https://sc0vu.github.io/funda-cli/watch-editor.html
+(runs in the browser, downloads the file).
 
 City is the place on the listing, often a suburb: postcodes 1181-1189 are
 `amstelveen`, not `amsterdam`. Combine `--postcode` without `--city` when

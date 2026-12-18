@@ -25,7 +25,7 @@ cross-compiles to Linux, macOS and Windows and to WebAssembly for the site demo.
    rental conditions into `rental_details`). Both produce `model.Listing`
    rows in `listings`. Details such as price, area and postcode only exist
    after this step.
-3. **Local use**. `search`, `view`, `map`, `serve` and the games read SQLite only.
+3. **Local use**. `search`, `view`, `map`, `stats`, `serve` and the games read SQLite only.
    `map`/`view --map` render OpenStreetMap data from Overpass
    (`internal/termmap`).
 4. **Monitoring** (`funda check`, `funda watch`). See below.
@@ -56,6 +56,8 @@ All HTTP to listing sources goes through `internal/client`, which wraps
 | `internal/browser` | Opens a visible Chrome window (`chromedp`, pure Go) with a persistent profile, a script that runs on each page in an isolated JavaScript world, and a binding that passes the script's reports back to Go. Used by `apply`, site removal and automatic apply. |
 | `internal/game`, `internal/gameimage` | Offline price-guessing and House Hunter games, saves, history, optional photos. |
 | `internal/termmap` | Terminal map rendering from Overpass data. |
+| `internal/stats` | Market statistics (`funda stats`, `GET /api/v1/stats`, the UI's Stats page): on market, new, left and median prices per day, month or year, computed from `listing_refs` first/last seen times, plus status columns and days to taken from `listing_status_events`; `funda stats build` fills that history for any city through the monitor's `refreshListing`. Sync history is judged per group (source and category, plus city for city-scoped sources), starting at the group's first full sync. See `STATS.md`. |
+| `internal/flood` | Flood outlook lookup (`funda flood`, watch `max_flood_depth`/`show_flood`): PDOK Locatieserver places a postcode, LIWO WMS gives the maximum depth per probability class, overstroomik.nl is the fallback. Plain `net/http` (public government services, not listing sources). See `FLOOD.md`. |
 | `internal/webdemo` | Offline command interpreter over fictional data for the browser demo (`search`, `show`, `guess`, `notify`), plus the site watch editor's helpers (`ConfigToJSON` for YAML import, `Postcodes`; `site/watch-editor.js`, whose source list `internal/sources/site_test.go` checks). Must not import `store`, `client` or `app`. |
 | `site/` | Static GitHub Pages site and browser terminal demo. |
 
@@ -75,13 +77,16 @@ and migrated in `store.Open`; migrations are **additive only** (new tables,
 | `watch_baseline_refs`, `monitor_watches` | Which listings existed before a watch's first run. |
 | `price_drop_events` | Recorded price drops. |
 | `monitor_check_lock` | Single-row lease so only one `check` runs at a time. |
+| `listing_status_events` | One row per listing status change (`active`, `under_option`, `unavailable`, `removed`), written by `RecordFetchSuccess`/`RecordFetchFailure` in the same transaction as `listing_lifecycle`. Seeded once from `listing_lifecycle`; `stats_meta.status_history_since` records when, and stats show no status counts for earlier periods. Read by `internal/stats` for the status columns and days to taken. |
+| `flood_lookups` | Flood outlook cache, keyed by `model.FloodKey` (postcode, else coordinates or address). Never expires; `funda flood --refresh` replaces a row. |
 
 ## Monitor cycle
 
 `checkCycle` in `internal/app/monitor.go`, run once by `check` and on an
 interval by `watch` and `serve --watch` (both through `watchLoop`). Watch
-filters come from `monitor.Watch.Query` and `Watch.Accepts`, which the API's
-match list uses too:
+filters come from `monitor.Watch.Query`, `Watch.Accepts` and
+`Watch.AcceptsFlood`, which the API's match list uses too (flood data from
+the cache only):
 
 1. Take the check lock.
 2. For watches not yet initialized, baseline the listings already known in
@@ -92,7 +97,9 @@ match list uses too:
 5. Match: search each watch city with the watch filters (price, area,
    bedrooms, postcodes), skip inactive and baseline listings, queue one job per
    provider and event (`new_match`, `reopened`, `price_drop`), then claim and
-   send.
+   send. Watches with `max_flood_depth` or `show_flood` look up each match's
+   flood outlook first (cached per postcode in `flood_lookups`); the alert
+   reads it from the cache.
 6. Write the heartbeat file (`FUNDA_HEALTH_FILE`) used by `funda health`.
 
 A watch needs at least one city because discovery and refresh are per city and

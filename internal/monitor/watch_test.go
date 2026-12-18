@@ -31,3 +31,25 @@ func TestWatchQueryAndAccepts(t *testing.T) {
 		t.Error("unknown area should pass without min_area")
 	}
 }
+
+func TestAcceptsFlood(t *testing.T) {
+	limit := 0.5
+	w := Watch{MaxFloodDepth: &limit}
+	for _, tc := range []struct {
+		r     model.FloodRisk
+		known bool
+		want  bool
+	}{
+		{model.FloodRisk{Found: true, MaxDepth: 0.4}, true, true},
+		{model.FloodRisk{Found: true, MaxDepth: 0.6}, true, false},
+		{model.FloodRisk{}, true, true},                          // location not found
+		{model.FloodRisk{Found: true, MaxDepth: 3}, false, true}, // lookup failed
+	} {
+		if got := w.AcceptsFlood(tc.r, tc.known); got != tc.want {
+			t.Errorf("AcceptsFlood(%+v, %v) = %v", tc.r, tc.known, got)
+		}
+	}
+	if !(Watch{}).AcceptsFlood(model.FloodRisk{Found: true, MaxDepth: 9}, true) {
+		t.Error("watch without max_flood_depth rejected a listing")
+	}
+}

@@ -19,6 +19,13 @@ import (
 //	€1,650/month · 62 m² · 2 bedrooms · energy label A
 //	https://...
 func Format(watchName, eventType, eventKey string, l model.Listing, d *model.RentalDetails) string {
+	return FormatWith(watchName, eventType, eventKey, l, d, nil)
+}
+
+// FormatWith is Format plus the listing's flood outlook when f is not nil,
+// e.g. "🌊 Flood: up to 0.6 m if flood defences fail (extremely low
+// probability)".
+func FormatWith(watchName, eventType, eventKey string, l model.Listing, d *model.RentalDetails, f *model.FloodRisk) string {
 	var b strings.Builder
 	head := "🏠 " + eventLabel(eventType)
 	if offer := offerLabel(l.TransactionType); offer != "" {
@@ -80,6 +87,9 @@ func Format(watchName, eventType, eventKey string, l model.Listing, d *model.Ren
 			// would always look like "no".
 			b.WriteString("📐 Drawing: no\n")
 		}
+	}
+	if f != nil && f.Found {
+		b.WriteString("🌊 Flood: " + f.Summary() + "\n")
 	}
 	b.WriteString(l.URL)
 	return b.String()

@@ -155,7 +155,7 @@ func TestAccessErrorsKeepLifecycleState(t *testing.T) {
 }
 
 func TestClassifyOnderOptie(t *testing.T) {
-	for _, v := range []string{"onder optie", "Under option"} {
+	for _, v := range []string{"onder optie", "Under option", "gereserveerd", "inonderhandeling"} {
 		if got := classifyAvailability(v); got != "under_option" {
 			t.Errorf("%q -> %s", v, got)
 		}

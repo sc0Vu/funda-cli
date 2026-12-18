@@ -143,6 +143,9 @@
           field('Max price (€)', bound(w, 'max_price', { type: 'number', placeholder: 'any' })),
           field('Min area (m²)', bound(w, 'min_area', { type: 'number', placeholder: 'any' })),
           field('Min bedrooms', bound(w, 'min_bedrooms', { type: 'number', placeholder: 'any' })),
+          field('Max flood depth (m)', bound(w, 'max_flood_depth', { type: 'number', placeholder: 'any', step: 0.1 }), 'Skip listings that could flood deeper if the dikes fail. 0 means dry only.'),
+          h('div', { class: 'we-field' }, checkbox(w, 'show_flood', 'Show flood depth in alerts'),
+            h('small', {}, 'From Rijkswaterstaat flood maps; on whenever a max flood depth is set.')),
           field('Postcodes', bound(w, 'postcodes', { placeholder: '3511, 3512AB, 1181-1189' }), 'Optional: areas, prefixes or LO-HI ranges, comma separated. Empty means the whole city.', true),
           field('Notify', notify, null, true),
           src.auto_apply ? h('div', { class: 'we-field wide' }, checkbox(w, 'auto_apply', 'Apply automatically to new matches'),
@@ -268,6 +271,8 @@
       if (pcs.length) o.postcodes = pcs;
       o.notify = w.notify && w.notify.length ? w.notify : undefined;
       if (w.auto_apply && (SOURCES[w.source] || {}).auto_apply) o.auto_apply = true;
+      o.max_flood_depth = num(w.max_flood_depth);
+      if (w.show_flood) o.show_flood = true;
       return clean(o);
     });
     if (state.agent) c.agent = { token_env: state.agent.token_env };
@@ -296,6 +301,7 @@
       cities: [w.city, ...(w.cities || [])].filter(Boolean).join(', '),
       max_price: w.max_price ?? '', min_area: w.min_area ?? '', min_bedrooms: w.min_bedrooms ?? '',
       postcodes: [].concat(w.postcodes || []).join(', '), notify: w.notify || [], auto_apply: !!w.auto_apply,
+      max_flood_depth: w.max_flood_depth ?? '', show_flood: !!w.show_flood,
     }));
     s.apply = c.apply ? { ...c.apply } : null;
     s.agent = c.agent ? { token_env: c.agent.token_env || '' } : null;
@@ -328,6 +334,7 @@
       if (!src) err(`${label}: unknown source ${w.source}`);
       else if (!src.categories.includes(w.category)) err(`${label}: ${w.source} supports ${src.categories.join(', ')} only`);
       for (const k of ['max_price', 'min_area', 'min_bedrooms']) if (w[k] < 0) err(`${label}: negative filters`);
+      if (w.max_flood_depth < 0) err(`${label}: max_flood_depth must be 0 or more meters`);
       if (w.postcodes) {
         const res = checkPostcodes(w.postcodes.join(','));
         if (res.error) err(`${label}: ${res.error}`);

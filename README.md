@@ -110,6 +110,40 @@ View one listing:
 ./funda view 12345678
 ```
 
+Check the flood risk of a postcode or listing (maximum water depth if the
+flood defences fail, from Rijkswaterstaat's LIWO maps, with overstroomik.nl as
+fallback; results are cached in the database, one lookup per postcode):
+
+```bash
+./funda flood 3011AD
+./funda flood 3011AD 10
+./funda flood 12345678
+./funda flood --city utrecht --limit 50
+```
+
+See [FLOOD.md](FLOOD.md) for the data sources and probability classes.
+
+Market statistics: how many listings were on the market, new or gone per
+day, month or year, with median asking prices, filtered by cities or postcode
+areas. They come from your own sync history, so they grow with every sync:
+
+```bash
+./funda stats --category rent --city utrecht --by day
+./funda stats --category buy --city amstelveen,diemen --by month
+./funda stats --category rent --postcode 35,1181-1189 --by month --from 2026-09
+```
+
+To see how many homes are still available, under option or rented/sold,
+and how long homes take to be rented or sold, record listing statuses for
+the cities you want. This fetches each listing page, one request per
+listing:
+
+```bash
+./funda stats build --city utrecht --category rent --limit 500
+```
+
+The web UI has the same view on its **Stats** page. See [STATS.md](STATS.md).
+
 ## Use with AI agents
 
 [`skills/funda-cli/SKILL.md`](skills/funda-cli/SKILL.md) is an
@@ -159,6 +193,8 @@ Tables:
 ```text
 listing_refs   sitemap-discovered IDs, URLs, city, category, lastmod
 listings       API-enriched price, area, rooms, energy label, etc.
+flood_lookups  cached flood depth per postcode (funda flood, see FLOOD.md)
+listing_status_events  each listing status change (available, under option, rented/sold, removed), for funda stats
 ```
 
 ## Why sitemap + local DB?
@@ -329,8 +365,9 @@ these actions (`403`).
 | `GET /api/v1/listings/{source}/{id}` | One listing plus `first_seen_at`, `last_seen_at`, `rental_details`, `lifecycle`, `price_drops` and `applied_at`. |
 | `GET /api/v1/sources` | Registered sources with their categories, `apply_limit` (open applications allowed, if capped) and `withdraw` (funda can remove applications on the site). |
 | `GET /api/v1/cities` | Cities with their number of known listings. |
-| `GET /api/v1/watches` | `{"configured", "config_path", "watches": [...]}`: each watch's filters, providers (name and type only), whether it is initialized, and alert counts by status. |
-| `GET /api/v1/watches/{name}/matches` | Active listings that pass the watch's filters now, with `baseline`, `applied_at` and `last_notified_at`, cheapest first: `{"watch", "items", "total", "truncated"}`. At most the 1000 cheapest across all the watch's cities are returned; `total` counts all matches and `truncated` says if more exist. |
+| `GET /api/v1/stats` | Market statistics as in `funda stats --json`. Query parameters: `source`, `category`, `city` (comma separated), `postcode`, `by` (`day`, `month`, `year`), `from`, `to`. See [STATS.md](STATS.md). |
+| `GET /api/v1/watches` | `{"configured", "config_path", "watches": [...]}`: each watch's filters (including `max_flood_depth` and `show_flood` when set), providers (name and type only), whether it is initialized, and alert counts by status. |
+| `GET /api/v1/watches/{name}/matches` | Active listings that pass the watch's filters now (`max_flood_depth` uses cached flood data only and keeps listings without it), with `baseline`, `applied_at` and `last_notified_at`, cheapest first: `{"watch", "items", "total", "truncated"}`. At most the 1000 cheapest across all the watch's cities are returned; `total` counts all matches and `truncated` says if more exist. |
 | `GET /api/v1/notifications` | Alert history, newest first: `watch`, `provider`, `event_type` (`new_match`, `reopened`, `price_drop`), `status`, `attempts`, `last_error` and the listing. Query parameters: `watch`, `status` (`pending`, `sending`, `sent`, `failed`, `skipped`), `limit`, `offset`. |
 | `GET /api/v1/monitor` | Config, check lock, last heartbeat (`FUNDA_HEALTH_FILE`), and with `--watch` the loop's last and next check. |
 | `GET /api/v1/applications` | `{"items", "limits", "available"}`: recorded applications (same fields as `funda apply list --json`) and, per capped source, `max`, `open`, `manage_url`, `keep_hint`, `reached`. |
@@ -466,7 +503,10 @@ listing, e.g. `amstelveen` for 1181-1189, not `amsterdam`. Listings enriched bef
 postcode support have no postcode until their next refresh. The crawler relies on source visibility and cannot
 guarantee immediate discovery. Check source terms and permitted reuse before
 running a public alert service. Listings you recorded with `funda apply` get
-no further alerts.
+no further alerts. Add `max_flood_depth: 0.5` (meters) to a watch to skip
+listings that could flood deeper than that if the flood defences fail, or
+`show_flood: true` to add the flood depth to its alerts; see
+[FLOOD.md](FLOOD.md).
 
 ### Logging
 
@@ -510,7 +550,8 @@ Docker, set `FUNDA_LOG_LEVEL` / `FUNDA_LOG_FORMAT` in `.env`.
 Each alert shows the event (new match, back on the market, price drop with
 old and new price), rent or sale, address, postcode and city, price
 (`/month` for rent), size, bedrooms, energy label, and the required gross
-income when the source states one (MVGM, Vesteda).
+income when the source states one (MVGM, Vesteda), and the flood outlook
+for watches with `show_flood` or `max_flood_depth`.
 
 Example cron entry (adjust binary and config paths):
 

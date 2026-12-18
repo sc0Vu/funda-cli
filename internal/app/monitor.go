@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sc0vu/funda-cli/internal/alert"
+	"github.com/sc0vu/funda-cli/internal/flood"
 	"github.com/sc0vu/funda-cli/internal/logging"
 	"github.com/sc0vu/funda-cli/internal/model"
 	"github.com/sc0vu/funda-cli/internal/monitor"
@@ -226,64 +227,33 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 			log.Info("check interrupted", "fetched", fetchedOK, "failed", fetchFailed)
 			return err
 		}
-		var err error
 		key := r.Source + "|" + r.ID
 		if refreshed[key] {
 			continue
 		}
 		refreshed[key] = true
-		var l model.Listing
-		l, err = fetchAndStore(ctx, s, r, "chrome", 30*time.Second)
-		if err == nil {
-			err = s.RecordFetchSuccess(ctx, r.Source, r.ID, l.Status, c.StatusRefresh.Interval)
-		}
-		if err == nil && l.Price > 0 {
-			k, pe := s.CurrentPriceEvent(ctx, r.Source, r.ID, l.Price)
-			if pe != nil {
-				return pe
-			}
-			if k != "" {
-				if pe = s.SavePriceDrop(ctx, r.Source, r.ID, k); pe != nil {
-					return pe
-				}
-				priceDrops[key] = k
-			}
-		}
-		if err == nil {
-			err = s.MarkEnrichedLastmod(ctx, r.Source, r.ID, r.LastMod)
-		}
-		if err != nil && ctx.Err() != nil {
+		_, drop, code, retry, fetchErr, err := refreshListing(ctx, s, r, c.StatusRefresh.Interval)
+		if (err != nil || fetchErr != nil) && ctx.Err() != nil {
 			// Interrupted mid-fetch: the failure says nothing about the listing.
 			log.Info("check interrupted", "fetched", fetchedOK, "failed", fetchFailed)
 			return ctx.Err()
 		}
 		if err != nil {
-			var he *client.HTTPStatusError
-			code := 0
-			if errors.As(err, &he) {
-				code = he.Code
-			}
-			retry := c.StatusRefresh.Interval("unknown")
-			if code == http.StatusNotFound {
-				retry = c.StatusRefresh.Interval("suspected_removed")
-			}
-			if code == http.StatusGone {
-				retry = c.StatusRefresh.Interval("removed")
-			}
-			if code == http.StatusTooManyRequests {
-				retry = 2 * time.Hour
-			}
-			if recordErr := s.RecordFetchFailure(ctx, r.Source, r.ID, code, retry); recordErr != nil {
-				return recordErr
-			}
+			return err
+		}
+		if fetchErr != nil {
 			fetchFailed++
-			logFetchFailure(log, code)("listing fetch failed", "source", r.Source, "id", r.ID, "http_status", code, "retry_in", retry.String(), "err", err)
+			logFetchFailure(log, code)("listing fetch failed", "source", r.Source, "id", r.ID, "http_status", code, "retry_in", retry.String(), "err", fetchErr)
 			continue
+		}
+		if drop != "" {
+			priceDrops[key] = drop
 		}
 		fetchedOK++
 		log.Debug("listing refreshed", "source", r.Source, "id", r.ID, "city", r.City)
 	}
 	log.Info("listings refreshed", "fetched", fetchedOK, "failed", fetchFailed)
+	var floodClient *flood.Client
 	for _, w := range c.Watches {
 		initialized := initializedAtStart[w.Name]
 		// Query all matching listings; use fetched_at to exclude stale records.
@@ -327,6 +297,21 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 			fetched, err := time.Parse(time.RFC3339, l.FetchedAt)
 			if err != nil || fetched.Before(cutoff) {
 				continue
+			}
+			if w.UsesFlood() {
+				// Cached per postcode, so each location costs one lookup.
+				if floodClient == nil {
+					floodClient = newFloodClient(20 * time.Second)
+				}
+				risk, known, err := listingFlood(ctx, s, floodClient, l, false)
+				if err != nil {
+					log.Warn("flood lookup failed; listing kept", "watch", w.Name, "listing", l.Source+"/"+l.ID, "err", err)
+					known = false
+				}
+				if !w.AcceptsFlood(risk, known) {
+					log.Debug("listing skipped by max_flood_depth", "watch", w.Name, "listing", l.Source+"/"+l.ID, "depth", risk.MaxDepth)
+					continue
+				}
 			}
 			matches++
 			if noNotify {
@@ -417,6 +402,11 @@ func runWatchList(args []string) error {
 		}
 		fmt.Printf("  Max price: %.0f | Min area: %.0f m² | Min bedrooms: %d\n", w.MaxPrice, w.MinArea, w.MinBedrooms)
 		fmt.Printf("  Notify: %s\n", strings.Join(w.Notify, ", "))
+		if w.MaxFloodDepth != nil {
+			fmt.Printf("  Flood: max depth %s, shown in alerts\n", model.FormatDepth(*w.MaxFloodDepth))
+		} else if w.ShowFlood {
+			fmt.Println("  Flood: shown in alerts")
+		}
 		if w.AutoApply {
 			fmt.Println("  Auto-apply: on (sends viewing requests by itself)")
 		}
@@ -530,7 +520,14 @@ func notifyWatch(ctx context.Context, s *store.Store, c monitor.Config, w monito
 		if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
 			details = &d
 		}
-		message := note + alert.Format(w.Name, eventType, eventKey, l, details)
+		var floodRisk *model.FloodRisk
+		if key := model.FloodKey(l); w.UsesFlood() && key != "" {
+			// The match loop filled the cache; read it, never fetch here.
+			if r, ok, err := s.Flood(ctx, key); err == nil && ok {
+				floodRisk = &r
+			}
+		}
+		message := note + alert.FormatWith(w.Name, eventType, eventKey, l, details, floodRisk)
 		sendErr := sendNotification(ctx, c.Providers[name], message)
 		// Record the outcome even if Ctrl+C arrived during Send:
 		// a job left "sending" would be resent after 3 minutes.
@@ -544,4 +541,53 @@ func notifyWatch(ctx context.Context, s *store.Store, c monitor.Config, w monito
 		}
 	}
 	return nil
+}
+
+// refreshListing fetches one listing, stores it, and records its lifecycle
+// status, status history and price drop: the monitor's refresh, shared
+// with "funda stats build". A failed fetch (or failed bookkeeping after
+// it) is recorded as a fetch failure and returned as fetchErr with its HTTP
+// code and retry delay, unless ctx was cancelled; err is a store error
+// that should stop the caller.
+func refreshListing(ctx context.Context, s *store.Store, r model.ListingRef, interval func(string) time.Duration) (l model.Listing, drop string, code int, retry time.Duration, fetchErr, err error) {
+	l, fetchErr = fetchAndStore(ctx, s, r, "chrome", 30*time.Second)
+	if fetchErr == nil {
+		fetchErr = s.RecordFetchSuccess(ctx, r.Source, r.ID, l.Status, interval)
+	}
+	if fetchErr == nil && l.Price > 0 {
+		if drop, err = s.CurrentPriceEvent(ctx, r.Source, r.ID, l.Price); err != nil {
+			return l, "", 0, 0, nil, err
+		}
+		if drop != "" {
+			if err = s.SavePriceDrop(ctx, r.Source, r.ID, drop); err != nil {
+				return l, "", 0, 0, nil, err
+			}
+		}
+	}
+	if fetchErr == nil {
+		fetchErr = s.MarkEnrichedLastmod(ctx, r.Source, r.ID, r.LastMod)
+	}
+	if fetchErr == nil {
+		return l, drop, 0, 0, nil, nil
+	}
+	if ctx.Err() != nil {
+		return l, "", 0, 0, fetchErr, nil
+	}
+	var he *client.HTTPStatusError
+	if errors.As(fetchErr, &he) {
+		code = he.Code
+	}
+	retry = interval("unknown")
+	switch code {
+	case http.StatusNotFound:
+		retry = interval("suspected_removed")
+	case http.StatusGone:
+		retry = interval("removed")
+	case http.StatusTooManyRequests:
+		retry = 2 * time.Hour
+	}
+	if err = s.RecordFetchFailure(ctx, r.Source, r.ID, code, retry); err != nil {
+		return l, "", code, retry, fetchErr, err
+	}
+	return l, "", code, retry, fetchErr, nil
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/sc0vu/funda-cli/internal/model"
 	"github.com/sc0vu/funda-cli/internal/monitor"
 	"github.com/sc0vu/funda-cli/internal/sources"
+	"github.com/sc0vu/funda-cli/internal/stats"
 	"github.com/sc0vu/funda-cli/internal/store"
 )
 
@@ -71,6 +72,7 @@ func (srv Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/listings/{source}/{id}", srv.getListing)
 	mux.HandleFunc("GET /api/v1/sources", srv.listSources)
 	mux.HandleFunc("GET /api/v1/cities", srv.listCities)
+	mux.HandleFunc("GET /api/v1/stats", srv.listStats)
 	mux.HandleFunc("GET /api/v1/watches", srv.listWatches)
 	mux.HandleFunc("GET /api/v1/watches/{name}/matches", srv.watchMatches)
 	mux.HandleFunc("GET /api/v1/notifications", srv.listNotifications)
@@ -427,4 +429,22 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// listStats serves GET /api/v1/stats: listings on the market, new and
+// gone per day, month or year (see STATS.md). Parameters follow "funda
+// stats": source, category, city (comma separated), postcode, by, from, to.
+func (srv Server) listStats(w http.ResponseWriter, r *http.Request) {
+	v := r.URL.Query()
+	f, err := stats.ParseFilter(v.Get("source"), v.Get("category"), v.Get("city"), v.Get("postcode"), v.Get("by"), v.Get("from"), v.Get("to"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	rep, err := stats.Load(r.Context(), srv.Store, f)
+	if err != nil {
+		srv.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rep)
 }

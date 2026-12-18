@@ -8,7 +8,7 @@ Show your saved searches and notification destination names (without printing se
 funda watch list --config examples/monitor.json
 ```
 
-Edit `watches` to set `city` (or a `cities` list), optional `postcodes` (postcode areas such as `"3511"`, `"3511AB"` or ranges like `"3521-3523"`), `category`, `max_price`, `min_area`, `min_bedrooms`, and the list of destination names under `notify`. The sample email destination `email_personal` uses SMTP with TLS. Replace its `from` and `to` addresses with real addresses, and adjust the SMTP host and port to your provider. Ports 587 (STARTTLS) and 465 (implicit TLS) are supported. SMTP authentication is required.
+Edit `watches` to set `city` (or a `cities` list), optional `postcodes` (postcode areas such as `"3511"`, `"3511AB"` or ranges like `"3521-3523"`), `category`, `max_price`, `min_area`, `min_bedrooms`, optional flood fields `max_flood_depth` and `show_flood` (see [FLOOD.md](FLOOD.md)), and the list of destination names under `notify`. The sample email destination `email_personal` uses SMTP with TLS. Replace its `from` and `to` addresses with real addresses, and adjust the SMTP host and port to your provider. Ports 587 (STARTTLS) and 465 (implicit TLS) are supported. SMTP authentication is required.
 
 ```sh
 export SMTP_USERNAME='your-email@gmail.com'

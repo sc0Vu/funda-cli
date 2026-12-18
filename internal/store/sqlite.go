@@ -148,7 +148,10 @@ CREATE TABLE IF NOT EXISTS rental_details (
 	if err := s.initLifecycle(); err != nil {
 		return err
 	}
-	return nil
+	if err := s.initFlood(); err != nil {
+		return err
+	}
+	return s.initStatusHistory()
 }
 
 // initLifecycle is additive and keeps existing listings and delivery history intact.
@@ -796,6 +799,9 @@ func (s *Store) RecordFetchFailure(ctx context.Context, source, id string, code 
 	if err != nil {
 		return err
 	}
+	if err = recordStatusEvent(ctx, tx, source, id, status, now); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -804,7 +810,7 @@ func classifyAvailability(raw string) string {
 	switch v {
 	case "available", "beschikbaar", "te huur", "te koop":
 		return "active"
-	case "under_offer", "onder bod", "onder optie", "under option", "under_option", "verhuurd onder voorbehoud", "rented_subject_to_conditions", "sold_subject_to_conditions", "verkocht onder voorbehoud":
+	case "under_offer", "onder bod", "onder optie", "inonderhandeling", "in onderhandeling", "under option", "under_option", "verhuurd onder voorbehoud", "rented_subject_to_conditions", "sold_subject_to_conditions", "verkocht onder voorbehoud", "gereserveerd", "reserved":
 		return "under_option"
 	case "rented", "verhuurd", "sold", "verkocht", "unavailable", "niet beschikbaar":
 		return "unavailable"
@@ -841,6 +847,9 @@ func (s *Store) RecordFetchSuccess(ctx context.Context, source, id, rawStatus st
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE listing_lifecycle SET availability_status=?,last_http_status=200,last_checked_at=?,next_check_at=?,removed_at=NULL,consecutive_not_found=0,generation=? WHERE source=? AND listing_id=?`, status, now.Format(time.RFC3339), now.Add(delay).Format(time.RFC3339), gen, source, id)
 	if err != nil {
+		return err
+	}
+	if err = recordStatusEvent(ctx, tx, source, id, status, now); err != nil {
 		return err
 	}
 	return tx.Commit()

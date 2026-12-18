@@ -129,7 +129,7 @@ async function route() {
   const { path, params } = parseHash();
   const listing = path.match(/^\/listing\/([^/]+)\/(.+)$/);
   const watch = path.match(/^\/watches\/(.+)$/);
-  const section = listing ? "listings" : (path.match(/^\/(watches|notifications|monitor|applications)/) || [, "listings"])[1];
+  const section = listing ? "listings" : (path.match(/^\/(watches|notifications|monitor|applications|stats)/) || [, "listings"])[1];
   for (const a of document.querySelectorAll("nav.main a")) a.setAttribute("aria-current", a.dataset.section === section ? "page" : "false");
   try {
     if (listing) await renderDetail(gen, decodeURIComponent(listing[1]), decodeURIComponent(listing[2]));
@@ -138,6 +138,7 @@ async function route() {
     else if (path === "/notifications") await renderNotifications(gen, params);
     else if (path === "/monitor") await renderMonitor(gen);
     else if (path === "/applications") await renderApplications(gen);
+    else if (path === "/stats") await renderStats(gen, params);
     else await renderList(gen, params);
   } catch (err) {
     if (gen === routeGen) app.replaceChildren(h("div", { class: "error" }, err.message));
@@ -157,6 +158,8 @@ function watchFilters(w) {
     ["Max price", w.max_price > 0 ? fmtPrice(w.max_price) : "any"],
     ["Min area", w.min_area > 0 ? fmtArea(w.min_area) : "any"],
     ["Min bedrooms", w.min_bedrooms || "any"],
+    w.max_flood_depth != null && ["Max flood depth", w.max_flood_depth + " m"],
+    w.show_flood && w.max_flood_depth == null && ["Flood", "shown in alerts"],
     ["Notify", w.notify.map((p) => p.name + " (" + p.type + ")").join(", ") || "nobody"],
   ];
 }
@@ -332,6 +335,238 @@ async function drawMonitor(gen) {
       h("p", { class: "muted" }, "Automatic applications run on the desktop where ", h("code", {}, "funda agent"), " runs.")));
   }
   app.replaceChildren(h("div", { class: "grid" }, cards), h("p", { class: "muted", id: "monitor-refresh" }, "Refreshes every 10 seconds."));
+}
+
+// ---------- market statistics ----------
+
+const STAT_FILTERS = ["source", "category", "city", "postcode", "by", "from", "to", "metric", "chart"];
+const STAT_METRICS = [["on_market", "On market"], ["new", "New"], ["left", "Left"], ["median_price", "Median price (new)"], ["median_price_per_m2", "Median €/m² (new)"],
+  ["available", "Available (period end)"], ["under_option", "Under option (period end)"], ["taken", "Taken"], ["median_days_to_taken", "Median days to taken"]];
+
+async function renderStats(gen, params) {
+  if (!sourcesCache || !citiesCache) {
+    const [sources, cities] = await Promise.all([sourcesCache || api("sources"), citiesCache || api("cities")]);
+    [sourcesCache, citiesCache] = [sources, cities];
+    if (stale(gen)) return;
+  }
+  if (!params.get("category")) params.set("category", "rent");
+  const query = new URLSearchParams();
+  for (const k of STAT_FILTERS) if (k !== "metric" && k !== "chart" && params.get(k)) query.set(k, params.get(k));
+  const results = h("section", { class: "results" }, h("div", { class: "empty" }, "Loading…"));
+  app.replaceChildren(h("div", { class: "layout" }, statsForm(params), results));
+  const rep = await api("stats?" + query);
+  if (stale(gen)) return;
+  summary.textContent = rep.listings + " listings" + (rep.data_from ? ", synced " + rep.data_from + " to " + rep.data_to : "");
+  if (!rep.periods.length) {
+    results.replaceChildren(h("div", { class: "empty" }, "No data for these filters. Statistics come from ", h("code", {}, "funda sync"), " history and grow with every sync."));
+    return;
+  }
+  const metric = STAT_METRICS.some(([k]) => k === params.get("metric")) ? params.get("metric") : "on_market";
+  const prices = rep.category !== "all";
+  const money = (n) => (n > 0 ? fmtPrice(n) : "–");
+  const head = ["Period", "On market", "New", "Left", "Syncs"].concat(prices ? ["Median price (new)", "Median €/m²"] : []);
+  const table = h("table", {},
+    h("thead", {}, h("tr", {}, head.map((t, i) => h("th", { class: i ? "num" : undefined }, t)))),
+    h("tbody", {}, rep.periods.slice().reverse().map((p) => h("tr", {},
+      h("td", {}, p.period), h("td", { class: "num" }, p.on_market), h("td", { class: "num" }, p.new), h("td", { class: "num" }, p.left),
+      h("td", { class: "num" }, p.sync_days),
+      prices && h("td", { class: "num" }, money(p.median_price)), prices && h("td", { class: "num" }, money(p.median_price_per_m2))))));
+  const kind = params.get("chart") === "bar" ? "bar" : "line";
+  const switchChart = (v) => () => {
+    params.set("chart", v);
+    for (const [k, val] of [...params]) if (!val) params.delete(k);
+    location.hash = "#/stats?" + params;
+  };
+  const where = (rep.cities.length ? rep.cities.join(", ") : "all cities") + (rep.postcodes.length ? " · postcodes " + rep.postcodes.join(", ") : "");
+  results.replaceChildren(
+    h("div", { class: "toolbar" }, h("span", { class: "muted" }, `${rep.category} listings in ${where}, by ${rep.by}`),
+      h("div", { class: "tabs" },
+        h("button", { "aria-pressed": kind === "line" ? "true" : "false", onclick: switchChart("line") }, "Line"),
+        h("button", { "aria-pressed": kind === "bar" ? "true" : "false", onclick: switchChart("bar") }, "Bar"))),
+    statsChart(rep.periods, metric, metric === "median_days_to_taken" ? (n) => Math.round(n) + " days" : metric.startsWith("median") ? (n) => euro.format(n) : (n) => Math.round(n).toLocaleString("nl-NL"), STAT_METRICS.find(([k]) => k === metric)[1], kind),
+    table,
+    h("p", { class: "muted" }, "On market: listed at any time in the period. New: first seen by sync then (not counting a source's first full sync). Left: last seen then, gone since. Syncs: days with a sync; after a gap, new and left pile up on the next sync. Prices: new listings with fetched details.",
+      rep.postcodes.length ? " Postcode filter: only listings with fetched details have a postcode." : ""),
+    statusTable(rep));
+}
+
+// statusTable shows the status history: listings on the market at each
+// period's end by last known status, listings taken (available, then under
+// option, rented or sold) and how long that took.
+function statusTable(rep) {
+  const intro = h("h3", {}, "Status");
+  const cover = h("p", { class: "muted" }, `${rep.status_known} of ${rep.listings} listings checked at least once${rep.status_since ? ", history since " + rep.status_since : ""}. Check more listing pages with `,
+    h("code", {}, "funda stats build --city CITY"), "; the monitor records statuses for its watches too.");
+  if (!rep.status_known) return h("div", {}, intro, cover);
+  const days = (p) => (p.taken_timed ? `${Math.round(p.median_days_to_taken)} / ${p.avg_days_to_taken.toFixed(1)} (${p.taken_timed})` : "–");
+  const head = ["Period", "Available", "Under option", "Rented/sold", "Unknown", "Taken (gone)", "Days to taken (median / avg)"];
+  return h("div", {}, intro, cover,
+    h("table", {},
+      h("thead", {}, h("tr", {}, head.map((t, i) => h("th", { class: i ? "num" : undefined }, t)))),
+      h("tbody", {}, rep.periods.slice().reverse().map((p) => h("tr", {},
+        h("td", {}, p.period),
+        p.status_tracked
+          ? [p.available, p.under_option, p.rented_or_sold, p.unknown, `${p.taken} (${p.taken_gone})`, days(p)].map((v) => h("td", { class: "num" }, v))
+          : [0, 1, 2, 3, 4, 5].map(() => h("td", { class: "num muted" }, "–")))))),
+    h("p", { class: "muted" }, "Available, under option, rented/sold and unknown: listings on the market on the period's last day, by last known status (unknown: never checked, or the check failed or showed an unrecognised status). Taken: seen available, then under option, rented or sold in the period, or gone from the listings after last seen available (gone; a withdrawn home looks the same). – : before the status history started. Days to taken: first seen to taken, for listings new since the first full sync (count in brackets); only as precise as how often statuses are checked."));
+}
+
+// statsChart draws one metric per period as a line (2px over a light area)
+// or as bars (at most 24px wide, rounded top), with hairline gridlines and a
+// tooltip that snaps to the nearest period (pointer or arrow keys): a
+// crosshair on the line, the hovered bar lit. A median with no priced new
+// listing is missing, not zero: a gap in the line, no bar. The table holds
+// every value.
+function statsChart(periods, metric, fmt, name, kind) {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = (tag, attrs, text) => {
+    const el = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    if (text !== undefined) el.textContent = text;
+    return el;
+  };
+  const bars = kind === "bar";
+  const median = metric.startsWith("median");
+  const statusMetric = ["available", "under_option", "taken", "median_days_to_taken"].includes(metric);
+  const values = periods.map((p) => ((statusMetric && !p.status_tracked) || (median && !(p[metric] > 0)) ? null : p[metric] || 0));
+  const top = niceMax(Math.max(1, ...values.filter((v) => v !== null)));
+  const ticks = [0, 1, 2, 3, 4].map((k) => (top * k) / 4);
+  const W = 900, H = 240;
+  const pad = { l: 16 + 7 * Math.max(...ticks.map((v) => fmt(v).length)), r: 20, t: 14, b: 28 };
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+  // Bars sit in equal slots; line points run edge to edge.
+  const x = bars ? (i) => pad.l + (pw * (i + 0.5)) / periods.length
+    : (i) => pad.l + (periods.length === 1 ? pw / 2 : (pw * i) / (periods.length - 1));
+  const y = (v) => pad.t + ph - (ph * v) / top;
+  const chart = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "stats-chart", role: "img", tabindex: 0,
+    "aria-label": `${name} per period, from ${periods[0].period} to ${periods[periods.length - 1].period}; values in the table below` });
+  for (const v of ticks) {
+    chart.append(svg("line", { x1: pad.l, x2: W - pad.r, y1: y(v), y2: y(v), class: "stats-grid" }));
+    chart.append(svg("text", { x: pad.l - 8, y: y(v) + 4, "text-anchor": "end", class: "stats-label" }, fmt(v)));
+  }
+  const every = Math.ceil(periods.length / 10);
+  periods.forEach((p, i) => {
+    if (i % every) return;
+    const px = x(i);
+    const anchor = px - pad.l < 40 ? "start" : W - pad.r - px < 40 ? "end" : "middle";
+    chart.append(svg("text", { x: anchor === "start" ? Math.max(4, px - 6) : anchor === "end" ? Math.min(W - 4, px + 6) : px, y: H - 8, "text-anchor": anchor, class: "stats-label" }, p.period));
+  });
+  const pts = values.map((v, i) => [x(i), v === null ? null : y(v)]);
+  const barEls = [];
+  if (bars) {
+    const bw = Math.max(2, Math.min(24, (pw / periods.length) * 0.7));
+    pts.forEach(([px, py]) => {
+      const hgt = py === null ? 0 : y(0) - py, r = Math.min(4, bw / 2, hgt);
+      const l = px - bw / 2, rr = px + bw / 2, b = y(0);
+      // rounded data end, square at the baseline
+      const d = hgt <= 0 ? "" : `M${l} ${b} L${l} ${py + r} Q${l} ${py} ${l + r} ${py} L${rr - r} ${py} Q${rr} ${py} ${rr} ${py + r} L${rr} ${b} Z`;
+      const el = svg("path", { d, class: "stats-bar" });
+      barEls.push(el);
+      chart.append(el);
+    });
+  } else {
+    // one path per run of known values; a lone value gets a dot
+    let run = [];
+    const flush = () => {
+      if (run.length > 1) {
+        const d = run.map(([px, py], k) => (k ? "L" : "M") + px.toFixed(1) + " " + py.toFixed(1)).join(" ");
+        chart.append(svg("path", { d: `${d} L${run[run.length - 1][0].toFixed(1)} ${y(0)} L${run[0][0].toFixed(1)} ${y(0)} Z`, class: "stats-area" }));
+        chart.append(svg("path", { d, class: "stats-line" }));
+      } else if (run.length === 1) {
+        chart.append(svg("circle", { cx: run[0][0], cy: run[0][1], r: 4, class: "stats-dot" }));
+      }
+      run = [];
+    };
+    pts.forEach((pt) => (pt[1] === null ? flush() : run.push(pt)));
+    flush();
+  }
+  const cross = svg("line", { y1: pad.t, y2: pad.t + ph, class: "stats-cross", visibility: "hidden" });
+  const dot = svg("circle", { r: 4.5, class: "stats-dot", visibility: "hidden" });
+  if (!bars) chart.append(cross, dot);
+  const tip = h("div", { class: "stats-tip", hidden: true });
+  const card = h("div", { class: "card stats-card" }, chart, tip);
+  let current = -1;
+  const show = (i) => {
+    current = Math.max(0, Math.min(periods.length - 1, i));
+    const [px, py] = pts[current];
+    const ty = py === null ? y(0) : py;
+    for (const k of ["x1", "x2"]) cross.setAttribute(k, px);
+    cross.setAttribute("visibility", "visible");
+    dot.setAttribute("cx", px);
+    dot.setAttribute("cy", ty);
+    dot.setAttribute("visibility", py === null ? "hidden" : "visible");
+    barEls.forEach((el, k) => el.classList.toggle("active", k === current));
+    const p = periods[current];
+    tip.replaceChildren(h("strong", {}, p.period),
+      h("span", {}, name + ": " + (values[current] !== null ? fmt(values[current]) : statusMetric && !p.status_tracked ? "before the status history" : metric === "median_days_to_taken" ? "nothing taken" : "no priced new listings")),
+      h("span", { class: "muted" }, `new ${p.new} · left ${p.left} · syncs ${p.sync_days}`));
+    tip.hidden = false;
+    const box = chart.getBoundingClientRect(), scale = box.width / W;
+    const left = px * scale, right = box.width - left;
+    tip.style.left = right < 200 ? "" : left + 14 + "px";
+    tip.style.right = right < 200 ? right + 14 + "px" : "";
+    tip.style.top = Math.max(0, ty * scale - 30) + "px";
+  };
+  const hide = () => {
+    cross.setAttribute("visibility", "hidden");
+    dot.setAttribute("visibility", "hidden");
+    barEls.forEach((el) => el.classList.remove("active"));
+    tip.hidden = true;
+  };
+  chart.addEventListener("pointermove", (e) => {
+    const box = chart.getBoundingClientRect();
+    const vx = ((e.clientX - box.left) / box.width) * W;
+    let best = 0;
+    pts.forEach(([px], i) => { if (Math.abs(px - vx) < Math.abs(pts[best][0] - vx)) best = i; });
+    show(best);
+  });
+  chart.addEventListener("pointerleave", hide);
+  chart.addEventListener("blur", hide);
+  chart.addEventListener("focus", () => show(current < 0 ? pts.length - 1 : current));
+  chart.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      show((current < 0 ? pts.length - 1 : current) + (e.key === "ArrowLeft" ? -1 : 1));
+    }
+  });
+  return card;
+}
+
+// niceMax rounds a maximum up to 1, 2, 2.5 or 5 times a power of ten, so
+// four gridlines land on round numbers.
+function niceMax(v) {
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (v <= m * p) return m * p;
+  return 10 * p;
+}
+
+function statsForm(params) {
+  const input = (name, attrs) => h("input", { name, value: params.get(name) || "", ...attrs });
+  const select = (name, options) => {
+    const el = h("select", { name }, options.map(([v, label]) => h("option", { value: v }, label)));
+    el.value = params.get(name) || options[0][0];
+    return el;
+  };
+  const form = h("form", { class: "filters", onsubmit: (e) => {
+    e.preventDefault();
+    const next = new URLSearchParams(new FormData(form));
+    for (const [k, v] of [...next]) if (!v) next.delete(k);
+    location.hash = "#/stats" + (next.toString() ? "?" + next : "");
+  } },
+    h("label", {}, "Category", select("category", [["rent", "Rent"], ["buy", "Buy"], ["newbuild", "New build"], ["all", "All"]])),
+    h("label", {}, "Source", select("source", [["", "All sources"], ...sourcesCache.map((s) => [s.key, s.key])])),
+    h("label", {}, "Cities", input("city", { list: "stats-city-list", placeholder: "utrecht,amstelveen" }),
+      h("datalist", { id: "stats-city-list" }, citiesCache.map((c) => h("option", { value: c.city }, c.listings + " listings")))),
+    h("label", {}, "Postcode areas", input("postcode", { placeholder: "35,1181-1189" })),
+    h("label", {}, "Per", select("by", [["day", "Day"], ["month", "Month"], ["year", "Year"]])),
+    h("div", { class: "row" },
+      h("label", {}, "From", input("from", { placeholder: "2026-11" })),
+      h("label", {}, "To", input("to", { placeholder: "latest" }))),
+    h("label", {}, "Chart", select("metric", STAT_METRICS)),
+    h("input", { type: "hidden", name: "chart", value: params.get("chart") || "" }),
+    h("button", { class: "primary", type: "submit" }, "Show"),
+    h("button", { type: "button", onclick: () => (location.hash = "#/stats") }, "Reset"));
+  return form;
 }
 
 async function renderList(gen, params) {

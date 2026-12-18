@@ -33,3 +33,14 @@ func (w Watch) Accepts(l model.Listing) bool {
 	}
 	return l.Bedrooms >= w.MinBedrooms
 }
+
+// AcceptsFlood reports whether a listing's flood outlook passes the
+// watch's max_flood_depth. Unknown outlooks (lookup failed, or the
+// location could not be placed) pass, so a service outage never hides a
+// match.
+func (w Watch) AcceptsFlood(r model.FloodRisk, known bool) bool {
+	if w.MaxFloodDepth == nil || !known || !r.Found {
+		return true
+	}
+	return r.MaxDepth <= *w.MaxFloodDepth
+}

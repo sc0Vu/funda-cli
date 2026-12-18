@@ -42,6 +42,8 @@ type WatchInfo struct {
 	MaxPrice      float64        `json:"max_price"`
 	MinArea       float64        `json:"min_area"`
 	MinBedrooms   int            `json:"min_bedrooms"`
+	MaxFloodDepth *float64       `json:"max_flood_depth,omitempty"`
+	ShowFlood     bool           `json:"show_flood,omitempty"`
 	Notify        []ProviderRef  `json:"notify"`
 	Initialized   bool           `json:"initialized"`
 	Notifications map[string]int `json:"notifications"`
@@ -71,7 +73,8 @@ func (srv Server) listWatches(w http.ResponseWriter, r *http.Request) {
 		info := WatchInfo{
 			Name: wt.Name, Source: wt.Source, Category: wt.Category, Cities: wt.Cities,
 			Postcodes: append([]string{}, wt.Postcodes...), MaxPrice: wt.MaxPrice, MinArea: wt.MinArea,
-			MinBedrooms: wt.MinBedrooms, Notify: []ProviderRef{}, Notifications: map[string]int{},
+			MinBedrooms: wt.MinBedrooms, MaxFloodDepth: wt.MaxFloodDepth, ShowFlood: wt.UsesFlood(),
+			Notify: []ProviderRef{}, Notifications: map[string]int{},
 		}
 		for _, name := range wt.Notify {
 			info.Notify = append(info.Notify, ProviderRef{Name: name, Type: srv.Config.Providers[name].Type})
@@ -129,6 +132,20 @@ func (srv Server) watchMatches(w http.ResponseWriter, r *http.Request) {
 			}
 			if !active {
 				continue
+			}
+			if wt.MaxFloodDepth != nil {
+				// Cache only: the API never calls the flood services. An
+				// unknown outlook passes, as in the monitor.
+				if fk := model.FloodKey(l); fk != "" {
+					risk, known, err := srv.Store.Flood(ctx, fk)
+					if err != nil {
+						srv.internalError(w, r, err)
+						return
+					}
+					if !wt.AcceptsFlood(risk, known) {
+						continue
+					}
+				}
 			}
 			seen[key] = true
 			found = append(found, l)

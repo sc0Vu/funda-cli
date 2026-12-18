@@ -46,6 +46,12 @@ type StatusRefresh struct {
 	Unknown          string `json:"unknown"`
 }
 
+// DefaultStatusRefresh is the status_refresh used when the config leaves
+// a field out.
+func DefaultStatusRefresh() StatusRefresh {
+	return StatusRefresh{Active: "30m", UnderOption: "2h", Unavailable: "24h", SuspectedRemoved: "30m", Removed: "168h", Unknown: "1h"}
+}
+
 func (r StatusRefresh) Interval(status string) time.Duration {
 	value := r.Unknown
 	switch status {
@@ -99,7 +105,19 @@ type Watch struct {
 	// (sources.AutoApplier). It uses apply's Chrome profile, where the user
 	// is logged in to the site.
 	AutoApply bool `json:"auto_apply,omitempty"`
+	// MaxFloodDepth skips listings whose worst-case flood depth (LIWO or
+	// overstroomik.nl, see FLOOD.md) exceeds this many meters; 0 keeps only
+	// locations that stay dry. Unset means no flood filter. Listings whose
+	// flood data cannot be fetched are kept.
+	MaxFloodDepth *float64 `json:"max_flood_depth,omitempty"`
+	// ShowFlood adds the flood outlook to this watch's alerts. It is on
+	// whenever MaxFloodDepth is set.
+	ShowFlood bool `json:"show_flood,omitempty"`
 }
+
+// UsesFlood reports whether the monitor looks up flood data for this
+// watch's matches.
+func (w Watch) UsesFlood() bool { return w.ShowFlood || w.MaxFloodDepth != nil }
 
 // StringList decodes a list whose items may be strings or numbers, so an
 // unquoted YAML postcode such as 3513 is accepted as "3513".
@@ -166,23 +184,18 @@ func Load(path string) (Config, error) {
 	if c.RefreshAfter == "" {
 		c.RefreshAfter = "30m"
 	}
-	if c.StatusRefresh.Active == "" {
-		c.StatusRefresh.Active = "30m"
-	}
-	if c.StatusRefresh.UnderOption == "" {
-		c.StatusRefresh.UnderOption = "2h"
-	}
-	if c.StatusRefresh.Unavailable == "" {
-		c.StatusRefresh.Unavailable = "24h"
-	}
-	if c.StatusRefresh.SuspectedRemoved == "" {
-		c.StatusRefresh.SuspectedRemoved = "30m"
-	}
-	if c.StatusRefresh.Removed == "" {
-		c.StatusRefresh.Removed = "168h"
-	}
-	if c.StatusRefresh.Unknown == "" {
-		c.StatusRefresh.Unknown = "1h"
+	def := DefaultStatusRefresh()
+	for _, f := range []struct {
+		v *string
+		d string
+	}{
+		{&c.StatusRefresh.Active, def.Active}, {&c.StatusRefresh.UnderOption, def.UnderOption},
+		{&c.StatusRefresh.Unavailable, def.Unavailable}, {&c.StatusRefresh.SuspectedRemoved, def.SuspectedRemoved},
+		{&c.StatusRefresh.Removed, def.Removed}, {&c.StatusRefresh.Unknown, def.Unknown},
+	} {
+		if *f.v == "" {
+			*f.v = f.d
+		}
 	}
 	for _, value := range []string{c.StatusRefresh.Active, c.StatusRefresh.UnderOption, c.StatusRefresh.Unavailable, c.StatusRefresh.SuspectedRemoved, c.StatusRefresh.Removed, c.StatusRefresh.Unknown} {
 		d, e := time.ParseDuration(value)
@@ -237,6 +250,9 @@ func Load(path string) (Config, error) {
 		}
 		if w.MaxPrice < 0 || w.MinArea < 0 || w.MinBedrooms < 0 {
 			return c, fmt.Errorf("watch %s: negative filters", w.Name)
+		}
+		if w.MaxFloodDepth != nil && *w.MaxFloodDepth < 0 {
+			return c, fmt.Errorf("watch %s: max_flood_depth must be 0 or more meters", w.Name)
 		}
 		if len(w.Postcodes) > 0 {
 			codes, err := model.ParsePostcodes(strings.Join(w.Postcodes, ","))

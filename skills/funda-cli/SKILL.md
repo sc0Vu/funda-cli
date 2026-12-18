@@ -48,7 +48,7 @@ details. If a search returns `[]`, check `funda search --city CITY --unfetched
 ```sh
 funda search --city amstelveen --category rent --max-price 1800 --min-area 50 --fetched --json
 funda search --postcode 1181-1189,1111-1113,1115 --category rent --json
-funda view --json <listing-id>          # one listing, plus MVGM rental conditions
+funda view --json <listing-id>          # one listing, plus MVGM rental conditions and cached "flood"
 ```
 
 Flags: `--source all|funda|mvgm|kamernet|housinganywhere|vesteda|canvas|ourdomain`, `--city`, `--postcode`, `--category
@@ -112,11 +112,64 @@ watches:
     max_price: 1800
     min_area: 50
     min_bedrooms: 1
+    max_flood_depth: 0.5          # optional: skip listings that could flood deeper (meters; 0 = dry only)
+    show_flood: true              # optional: add the flood depth to alerts
     notify: [tg]
 ```
 
 Alerts list address, postcode, price, size, bedrooms, energy label and,
-for MVGM and Vesteda, the required gross income.
+for MVGM and Vesteda, the required gross income. Watches with
+`max_flood_depth` or `show_flood` also get a `🌊 Flood:` line. A listing
+whose flood data cannot be fetched is kept.
+
+## Market statistics
+
+```sh
+funda stats --category rent --city utrecht --by day          # last 30 days
+funda stats --category buy --city amstelveen,diemen --by month --json
+funda stats --category rent --postcode 35,1181-1189 --by year --from 2026
+```
+
+Flags: `--source`, `--category rent|buy|newbuild|all`, `--city A,B`,
+`--postcode AREAS`, `--by day|month|year`, `--from`/`--to` (`2026`,
+`2026-11` or `2026-11-01`), `--json`. JSON: `{"by","from","to","data_from",
+"data_to","listings","periods":[{"period","on_market","new","left",
+"sync_days","priced","median_price","median_price_per_m2","available",
+"status_tracked","under_option","rented_or_sold","unknown","taken",
+"taken_gone","taken_timed",
+"median_days_to_taken","avg_days_to_taken"}],"status_known","status_since"}`.
+Periods with `status_tracked` false predate the status history (no status
+counts). Taken includes `taken_gone`: last seen available, then gone. Status
+columns (listings on the market at period end by last known status) and
+days to taken (first seen to under option/rented/sold) need recorded
+statuses: `funda stats build --city CITY [--category rent] [--limit 200]
+[--older-than 24h] [--delay 1s] [--dry-run]` fetches listing pages (one
+request each, so ask before large runs); the monitor records them for its
+watches. Numbers come
+from the user's own sync history (from `data_from`), not from an official
+market source; new and left pile up on the first sync after a gap
+(`sync_days` 0 means no sync that period). Postcode filters count only
+listings with fetched details. Prices are medians of new listings with
+details, and only for a single category. `GET /api/v1/stats` takes the
+same parameters. See STATS.md.
+
+## Flood risk
+
+```sh
+funda flood 3011AD [10]        # postcode (and house number): max water depth if flood defences fail
+funda flood <listing-id>       # a stored listing
+funda flood --city utrecht     # fill the cache for a city's fetched listings (--limit 50)
+funda flood --json 3011AD      # {"key","source","found","latitude","longitude","max_depth","depths","checked_at","class"}
+```
+
+`max_depth` is in meters (0 = stays dry). `depths` holds one value per
+probability class, `high`, `medium`, `low`, `very low` and `extremely low`
+(LIWO only). `class` is the most likely class in which the location floods.
+`source` is `liwo` (postcode placed by PDOK) or `overstroomik` (fallback
+when PDOK does not know the postcode). `found: false` means no service
+could place the location. Results are cached per postcode in the database;
+`--refresh` asks again. Not covered: rain, groundwater and sewer flooding.
+See FLOOD.md.
 
 Providers: `telegram`, `webhook` (`url_env`, HTTPS only), `smtp` (`host`,
 `port` 465 or 587, `username_env`, `password_env`, `from`, `to`). Secrets are

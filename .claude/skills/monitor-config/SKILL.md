@@ -27,6 +27,12 @@ names. Examples: `examples/monitor.json`, `examples/monitor.yaml`.
 - `postcodes`: prefixes (`"35"`, `"3511"`, `"3511AB"`) or inclusive ranges
   of the same form (`"1181-1189"`, `"3511AA-3511KZ"`). Quote them in YAML.
 - `max_price`, `min_area`, `min_bedrooms`: 0 means no filter.
+- `max_flood_depth` (meters): skip matches whose worst-case flood depth
+  (LIWO, see FLOOD.md) is greater. Unlike the filters above, `0` is a real
+  filter: dry locations only. Leave it out for no filter. Listings whose
+  flood data cannot be fetched are kept. `show_flood: true` adds the depth
+  to alerts without filtering. Either field makes the monitor call PDOK,
+  LIWO and maybe overstroomik.nl once per new postcode among the matches.
 - `auto_apply: true` (MVGM watches; OurDomain watches for Bullewijk flats,
   which also need `apply.residence` and `apply.auto_consent`): send a
   viewing request to each new match without the user (see MVGM.md "Apply

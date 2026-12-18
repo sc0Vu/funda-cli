@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -24,11 +25,11 @@ var (
 	areaRE        = regexp.MustCompile(`(?i)Woonoppervlakte\s*([0-9]+(?:[.,][0-9]+)?)\s*m`)
 	bedroomsRE    = regexp.MustCompile(`(?i)Slaapkamers\s*([0-9]+)`)
 	energyRE      = regexp.MustCompile(`(?i)Energielabel\s*([A-G][+]{0,4})`)
-	statusRE      = regexp.MustCompile(`(?i)Status\s*(Te huur|Verhuurd onder voorbehoud|Verhuurd)`)
+	statusRE      = regexp.MustCompile(`(?i)Status\s*(Te huur|Verhuurd onder voorbehoud|Verhuurd|Gereserveerd)`)
 	availableRE   = regexp.MustCompile(`(?i)Beschikbaar vanaf\s*([^|]+?)(?:Complex|Plattegrond|Kenmerken|$)`)
 	postcodeRE    = regexp.MustCompile(`\b([1-9][0-9]{3})\s?([A-Z]{2})\b`)
 	urlPostcodeRE = regexp.MustCompile(`(?i)/object/[^/]*?-([1-9][0-9]{3})([a-z]{2})-`)
-	addressRE     = regexp.MustCompile(`(?i)(?:Te huur|Verhuurd onder voorbehoud):\s*([^,]+),\s*([a-zA-ZÀ-ÿ' -]+)`)
+	addressRE     = regexp.MustCompile(`(?i)(?:Te huur|Verhuurd onder voorbehoud|Verhuurd|Gereserveerd):\s*([^,]+),\s*([a-zA-ZÀ-ÿ' -]+)`)
 	rentRE        = regexp.MustCompile(`(?:€|&euro;)(?:\s|&nbsp;)*([\d.]+)(?:,\d{2}|,-)?`)
 	serviceRE     = regexp.MustCompile(`(?i)Servicekosten\s*€\s*([0-9][0-9.]*)`)
 	depositRE     = regexp.MustCompile(`(?i)Waarborg\s*Vast inkomen:\s*€\s*([0-9][0-9.]*)`)
@@ -151,8 +152,11 @@ func Fetch(ctx context.Context, profile string, timeout time.Duration, ref model
 	if err != nil {
 		return model.Listing{}, model.RentalDetails{}, err
 	}
-	body, err := c.Get(ctx, ref.URL, defaultHeaders())
+	body, final, err := c.GetFinal(ctx, ref.URL, defaultHeaders())
 	if err != nil {
+		return model.Listing{}, model.RentalDetails{}, err
+	}
+	if err := checkObjectPage(final); err != nil {
 		return model.Listing{}, model.RentalDetails{}, err
 	}
 	raw := string(body)
@@ -205,6 +209,18 @@ func Fetch(ctx context.Context, profile string, timeout time.Duration, ref model
 		}
 	}
 	return l, d, nil
+}
+
+// checkObjectPage reports a listing that is gone: MVGM redirects the page
+// of a withdrawn or let home to the listings overview (/aanbod/) instead of
+// answering 404. Parsing that overview as the listing would store an empty
+// listing with the first price on the page, so it counts as 410 Gone.
+func checkObjectPage(final string) error {
+	u, err := url.Parse(final)
+	if err != nil || strings.HasPrefix(u.Path, "/object/") {
+		return nil
+	}
+	return &client.HTTPStatusError{Code: http.StatusGone, Status: "410 Gone (redirected to " + u.Path + ")"}
 }
 
 func ListingID(path string) string {

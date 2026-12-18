@@ -269,3 +269,26 @@ watches:
 		t.Fatalf("expected auto_apply error, got %v", err)
 	}
 }
+
+func TestLoadMaxFloodDepth(t *testing.T) {
+	load := func(extra string) (Config, error) {
+		p := filepath.Join(t.TempDir(), "monitor.yaml")
+		data := "providers: {tg: {type: telegram}}\nwatches:\n  - {name: one, source: funda, city: utrecht, category: buy, notify: [tg]" + extra + "}\n"
+		if err := os.WriteFile(p, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(p)
+	}
+	c, err := load("")
+	if err != nil || c.Watches[0].MaxFloodDepth != nil || c.Watches[0].UsesFlood() {
+		t.Fatalf("unset: %+v %v", c.Watches, err)
+	}
+	// 0 is a real filter (dry locations only), not "unset".
+	c, err = load(", max_flood_depth: 0")
+	if err != nil || c.Watches[0].MaxFloodDepth == nil || *c.Watches[0].MaxFloodDepth != 0 || !c.Watches[0].UsesFlood() {
+		t.Fatalf("zero: %+v %v", c.Watches, err)
+	}
+	if _, err := load(", max_flood_depth: -1"); err == nil {
+		t.Fatal("negative depth accepted")
+	}
+}

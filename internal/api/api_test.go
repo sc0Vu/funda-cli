@@ -13,6 +13,7 @@ import (
 
 	"github.com/sc0vu/funda-cli/internal/model"
 	"github.com/sc0vu/funda-cli/internal/sources"
+	"github.com/sc0vu/funda-cli/internal/stats"
 	"github.com/sc0vu/funda-cli/internal/store"
 )
 
@@ -315,5 +316,25 @@ func TestHostCheck(t *testing.T) {
 	srv := Server{AllowedHosts: []string{"192.168.1.5"}}
 	if !srv.hostAllowed("192.168.1.5:8787") || srv.hostAllowed("192.168.1.6:8787") || !srv.hostAllowed("::1") {
 		t.Fatal("AllowedHosts not applied")
+	}
+}
+
+func TestStats(t *testing.T) {
+	ts, _ := newTestServer(t)
+	var rep stats.Report
+	get(t, ts, "/api/v1/stats?category=rent&city=utrecht&by=year", http.StatusOK, &rep)
+	if rep.By != "year" || rep.Listings != 4 || len(rep.Periods) != 1 || rep.Periods[0].OnMarket != 4 {
+		t.Fatalf("report: %+v", rep)
+	}
+	get(t, ts, "/api/v1/stats?category=rent&postcode=3511", http.StatusOK, &rep)
+	if rep.Listings != 1 {
+		t.Fatalf("postcode filter: %+v", rep)
+	}
+	for _, q := range []string{"by=week", "from=yesterday", "category=castle", "source=nope", "postcode=abc", "from=2026-12&to=2026-11"} {
+		var body map[string]string
+		get(t, ts, "/api/v1/stats?"+q, http.StatusBadRequest, &body)
+		if body["error"] == "" {
+			t.Errorf("%s: no error message", q)
+		}
 	}
 }

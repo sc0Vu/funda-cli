@@ -151,7 +151,9 @@ func TestAutoApply(t *testing.T) {
 	stepPause = 0
 	ctx := context.Background()
 
-	site := &fakeSite{requests: []Req{{Hash: "aaaa", Stage: StageRequest, Closes: "09:00 14-12"}}}
+	// An open request: its deadline (as MVGM shows it) is two days ahead.
+	open := time.Now().In(amsterdam).Add(48 * time.Hour).Format("15:04 2-1")
+	site := &fakeSite{requests: []Req{{Hash: "aaaa", Stage: StageRequest, Closes: open}}}
 	res, err := AutoApply(ctx, testListing, false, 24*time.Hour, site.nav, site.run, noLog)
 	if err != nil || !res.Sent || !site.ticked || res.Open != 1 {
 		t.Fatalf("send: res=%+v err=%v ticked=%v", res, err, site.ticked)

@@ -48,7 +48,8 @@ go run ./cmd/funda watch list --config examples/monitor.yaml
 - Scratch files (DB backups, captured pages, headers) go in `/local/`,
   which is gitignored.
 - Update `README.md` and the relevant topic doc (`EMAIL_MONITORING.md`,
-  `LISTING_LIFECYCLE.md`, `GAMES.md`, `DOCKER.md`) when behavior changes.
+  `LISTING_LIFECYCLE.md`, `GAMES.md`, `DOCKER.md`, `FLOOD.md`, `STATS.md`)
+  when behavior changes.
 
 ## Skills
 

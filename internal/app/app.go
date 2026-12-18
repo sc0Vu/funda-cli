@@ -66,6 +66,10 @@ func (a App) Run(ctx context.Context, args []string) error {
 		return runMap(ctx, s, args[1:])
 	case "fetch":
 		return runFetch(ctx, s, args[1:])
+	case "flood":
+		return runFlood(ctx, s, args[1:])
+	case "stats":
+		return runStats(ctx, s, args[1:])
 	case "apply":
 		if len(args) > 1 && args[1] == "list" {
 			return runApplyList(ctx, s, args[2:])
@@ -413,9 +417,15 @@ func runView(ctx context.Context, s *store.Store, args []string) error {
 			model.Listing
 			HasDetails    bool                 `json:"has_details"`
 			RentalDetails *model.RentalDetails `json:"rental_details,omitempty"`
+			Flood         *model.FloodRisk     `json:"flood,omitempty"`
 		}{Listing: l, HasDetails: l.HasDetails}
 		if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
 			out.RentalDetails = &d
+		}
+		if key := model.FloodKey(l); key != "" {
+			if r, ok, err := s.Flood(ctx, key); err == nil && ok {
+				out.Flood = &r
+			}
 		}
 		return writeJSON(out)
 	}
@@ -424,6 +434,11 @@ func runView(ctx context.Context, s *store.Store, args []string) error {
 		l.Bedrooms, l.Rooms, l.EnergyLabel, l.Status, l.URL, l.FetchedAt)
 	if l.ContactURL != "" {
 		fmt.Printf("Contact: %s\n", l.ContactURL)
+	}
+	if key := model.FloodKey(l); key != "" {
+		if r, ok, err := s.Flood(ctx, key); err == nil && ok {
+			fmt.Printf("Flood: %s\n", r.Summary())
+		}
 	}
 	{
 		if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
@@ -561,6 +576,11 @@ Commands:
   funda enrich  --source NAME --city utrecht --limit 25
   funda search  --source all|NAME  [--city utrecht] [--postcode 3511,3512AB] [--category rent] [--unfetched|--fetched] [--removed] [--max-price 2000] [--min-area 50] [--json]
   funda view    [--source NAME] [--map] [--json] <listing-id>
+  funda flood   [--refresh] [--json] <postcode> [house-number] | <listing-id>
+  funda flood   --city utrecht [--limit 50]   flood depth from LIWO / overstroomik.nl, cached
+  funda stats   [--category rent|buy|newbuild|all] [--city A,B] [--postcode 35,1181-1189] [--by day|month|year] [--from 2026-11] [--to 2026-12] [--json]
+  funda stats build [--city A,B] [--category rent|buy|newbuild|all] [--limit 200] [--older-than 24h] [--delay 1s] [--dry-run]
+                                       listings on the market, new and gone per period
   funda serve   [--addr 127.0.0.1:8787] [--config monitor.yaml] [--watch [--no-notify]]
                                        web UI and JSON API on localhost (no authentication);
                                        --watch also runs the monitor loop

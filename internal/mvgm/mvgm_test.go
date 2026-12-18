@@ -1,8 +1,12 @@
 package mvgm
 
 import (
+	"errors"
+	"net/http"
 	"reflect"
 	"testing"
+
+	"github.com/sc0vu/funda-cli/internal/client"
 )
 
 func TestParseCoordinate(t *testing.T) {
@@ -67,5 +71,26 @@ func TestContactURL(t *testing.T) {
 		if got := ContactURL(in); got != want {
 			t.Errorf("%s: got %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestCheckObjectPage(t *testing.T) {
+	if err := checkObjectPage("https://ikwilhuren.nu/object/utrecht-3521ah-17-x/"); err != nil {
+		t.Fatalf("object page: %v", err)
+	}
+	err := checkObjectPage("https://ikwilhuren.nu/aanbod/")
+	var he *client.HTTPStatusError
+	if !errors.As(err, &he) || he.Code != http.StatusGone {
+		t.Fatalf("redirect to overview: %v, want 410", err)
+	}
+}
+
+func TestStatusAndAddressGereserveerd(t *testing.T) {
+	text := normalizeText(`<h1>Gereserveerd: Vredenburgplein 18, utrecht</h1><dl><dt>Status</dt><dd>Gereserveerd</dd><dt>Beschikbaar vanaf</dt></dl>`)
+	if m := statusRE.FindStringSubmatch(text); len(m) < 2 || m[1] != "Gereserveerd" {
+		t.Fatalf("status: %v in %q", m, text)
+	}
+	if m := addressRE.FindStringSubmatch(text); len(m) < 2 || m[1] != "Vredenburgplein 18" {
+		t.Fatalf("address: %v in %q", m, text)
 	}
 }

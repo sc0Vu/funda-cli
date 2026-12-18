@@ -130,3 +130,19 @@ func TestGetHTTPStatusError(t *testing.T) {
 		t.Fatalf("err = %v, want HTTPStatusError 404", err)
 	}
 }
+
+func TestGetFinalFollowsRedirect(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/object/x/" {
+			http.Redirect(w, r, "/aanbod/", http.StatusFound)
+			return
+		}
+		w.Write([]byte("overview"))
+	}))
+	t.Cleanup(srv.Close)
+	c := &Client{HTTP: srv.Client()}
+	body, final, err := c.GetFinal(context.Background(), srv.URL+"/object/x/", nil)
+	if err != nil || string(body) != "overview" || final != srv.URL+"/aanbod/" {
+		t.Fatalf("body %q final %q err %v", body, final, err)
+	}
+}

@@ -50,9 +50,16 @@ func NewClient(profile string, timeout time.Duration) (*Client, error) {
 }
 
 func (c *Client) Get(ctx context.Context, uri string, headers http.Header) ([]byte, error) {
+	body, _, err := c.GetFinal(ctx, uri, headers)
+	return body, err
+}
+
+// GetFinal is Get that also returns the URL the response came from after
+// redirects, so a caller can tell a page from a redirect to another one.
+func (c *Client) GetFinal(ctx context.Context, uri string, headers http.Header) ([]byte, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, uri, nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	for key, values := range headers {
@@ -66,17 +73,17 @@ func (c *Client) Get(ctx context.Context, uri string, headers http.Header) ([]by
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		log.Debug("http request failed", "method", req.Method, "url", uri, "duration", time.Since(started).Round(time.Millisecond).String(), "err", err)
-		return nil, err
+		return nil, "", err
 	}
 	defer resp.Body.Close()
 	log.Debug("http request", "method", req.Method, "url", uri, "status", resp.StatusCode, "duration", time.Since(started).Round(time.Millisecond).String())
 	if resp.StatusCode != http.StatusOK {
-		return nil, &HTTPStatusError{Code: resp.StatusCode, Status: resp.Status}
+		return nil, "", &HTTPStatusError{Code: resp.StatusCode, Status: resp.Status}
 	}
 
 	resReader, closeReader, err := decodeBody(resp)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer closeReader()
 
@@ -84,12 +91,16 @@ func (c *Client) Get(ctx context.Context, uri string, headers http.Header) ([]by
 	// a larger one.
 	body, err := io.ReadAll(io.LimitReader(resReader, maxBodySize+1))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if int64(len(body)) > maxBodySize {
-		return nil, fmt.Errorf("response body from %s exceeds %d bytes", uri, maxBodySize)
+		return nil, "", fmt.Errorf("response body from %s exceeds %d bytes", uri, maxBodySize)
 	}
-	return body, nil
+	final := uri
+	if resp.Request != nil && resp.Request.URL != nil {
+		final = resp.Request.URL.String()
+	}
+	return body, final, nil
 }
 
 // decodeBody returns a reader of the decoded response body and a function

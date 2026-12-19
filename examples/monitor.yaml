@@ -4,6 +4,12 @@ interval: 10m
 refresh_after: 30m
 enrich_limit: 50
 notify_existing: false
+# Optional: record listing statuses for funda stats in more cities, up to
+# `limit` listing pages per cycle (STATS.md).
+# status_check:
+#   cities: [utrecht, amersfoort]
+#   category: rent
+#   limit: 50
 
 providers:
   telegram_personal:

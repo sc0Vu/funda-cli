@@ -43,6 +43,12 @@ names. Examples: `examples/monitor.json`, `examples/monitor.yaml`.
   automatic applications for a `funda agent` on another machine instead of
   opening Chrome here. `offline_after` (default 30m): alert once when a
   queued application waited that long and no agent asked for work.
+- `status_check: {cities: [...], source: all, category: rent, limit: 50,
+  older_than: 24h}` (top level, optional): each cycle, check up to `limit`
+  listing pages in those cities (still listed, not checked for
+  `older_than`) to record statuses for `funda stats`. One request per
+  listing. Only listings a sync found: Funda syncs nationwide, city-scoped
+  sources only the cities a watch syncs. `cities` is required.
 - `notify`: names from `providers`. Provider credentials are env var names
   (`token_env`, `chat_id_env`, `url_env`, `username_env`, `password_env`);
   never put secrets in the file.

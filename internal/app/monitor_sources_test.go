@@ -117,3 +117,42 @@ func TestCheckSkipsFailingSource(t *testing.T) {
 		t.Errorf("all sources failed: got %v", err)
 	}
 }
+
+// status_check checks listings in cities no watch covers, up to its limit,
+// skipping listings the cycle already refreshed.
+func TestStatusCheck(t *testing.T) {
+	ctx := context.Background()
+	src := &fakeSource{key: "fakestatus"}
+	t.Cleanup(sources.Replace(src))
+	s, err := store.Open(filepath.Join(t.TempDir(), "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now().UTC()
+	var refs []model.ListingRef
+	for _, id := range []string{"r1", "r2", "r3"} {
+		refs = append(refs, model.ListingRef{Source: "fakestatus", ID: id, URL: "https://example.org/" + id, City: "rotterdam", TransactionType: "rent", FirstSeenAt: now, LastSeenAt: now})
+	}
+	if err := s.UpsertRefs(ctx, refs); err != nil {
+		t.Fatal(err)
+	}
+	c := monitor.Config{StatusRefresh: monitor.DefaultStatusRefresh(), StatusCheck: &monitor.StatusCheck{
+		Cities: []string{"rotterdam"}, Source: "all", Category: "rent", Limit: 1, OlderThan: "24h"}}
+	refreshed := map[string]bool{"fakestatus|r1": true}
+	if err := runStatusCheck(ctx, s, c, refreshed); err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, id := range []string{"r1", "r2", "r3"} {
+		if lc, ok, _ := s.Lifecycle(ctx, "fakestatus", id); ok && lc.Status == "active" {
+			checked++
+			if id == "r1" {
+				t.Error("checked a listing the cycle already refreshed")
+			}
+		}
+	}
+	if checked != 1 {
+		t.Fatalf("checked %d listings, want 1 (the limit)", checked)
+	}
+}

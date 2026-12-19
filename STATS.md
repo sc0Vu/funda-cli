@@ -106,6 +106,24 @@ and stores the listing's details as `funda enrich` does. Run it again,
 or from cron, to keep statuses fresh: how often you check sets how precise
 the dates below are. Ctrl+C stops it between listings.
 
+The monitor can do this for you every cycle: add `status_check` to the
+monitor config.
+
+```yaml
+status_check:
+  cities: [utrecht, amersfoort]   # required
+  category: rent                  # rent (default), buy, newbuild or all
+  source: all                     # all (default) or one source
+  limit: 50                       # listing pages per cycle (default 50)
+  older_than: 24h                 # skip listings checked more recently (default 24h)
+```
+
+Each `check`/`watch`/`serve --watch` cycle then checks up to `limit`
+listings in those cities after refreshing the watches' listings, with the
+same rules as `stats build`. It only sees listings a sync found: Funda
+syncs nationwide, but city-scoped sources such as MVGM only sync the cities
+a watch covers.
+
 The history starts the first time a version with it opens the database
 (`status_since`). It then copies in every status the monitor already knew,
 dated at its last check. Periods that ended before that day show `-`

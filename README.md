@@ -142,6 +142,9 @@ listing:
 ./funda stats build --city utrecht --category rent --limit 500
 ```
 
+or let the monitor do it every cycle with `status_check` in its config
+(see [STATS.md](STATS.md#status)).
+
 The web UI has the same view on its **Stats** page. See [STATS.md](STATS.md).
 
 ## Use with AI agents

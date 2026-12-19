@@ -145,7 +145,8 @@ days to taken (first seen to under option/rented/sold) need recorded
 statuses: `funda stats build --city CITY [--category rent] [--limit 200]
 [--older-than 24h] [--delay 1s] [--dry-run]` fetches listing pages (one
 request each, so ask before large runs); the monitor records them for its
-watches. Numbers come
+watches, and for more cities with the top-level config `status_check:
+{cities: [...], category: rent, source: all, limit: 50, older_than: 24h}`. Numbers come
 from the user's own sync history (from `data_from`), not from an official
 market source; new and left pile up on the first sync after a gap
 (`sync_days` 0 means no sync that period). Postcode filters count only

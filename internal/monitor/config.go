@@ -27,6 +27,32 @@ type Config struct {
 	// Agent hands watches' automatic applications to a "funda agent" on
 	// another machine instead of opening Chrome here; optional.
 	Agent *Agent `json:"agent,omitempty"`
+	// StatusCheck records listing statuses for the market statistics in
+	// more cities than the watches cover; optional.
+	StatusCheck *StatusCheck `json:"status_check,omitempty"`
+}
+
+// StatusCheck is "funda stats build" run by the monitor: each cycle it
+// checks up to Limit listing pages in Cities that are still listed and
+// were not checked for OlderThan, never-checked first. One request per
+// listing. It only sees listings a sync found: Funda syncs nationwide,
+// city-scoped sources only the cities a watch syncs.
+type StatusCheck struct {
+	Cities []string `json:"cities"`
+	// Source is a source key or "all" (default).
+	Source string `json:"source,omitempty"`
+	// Category is rent (default), buy, newbuild or all.
+	Category string `json:"category,omitempty"`
+	// Limit is the most listing pages per cycle; default 50.
+	Limit int `json:"limit,omitempty"`
+	// OlderThan skips listings checked more recently; default 24h.
+	OlderThan string `json:"older_than,omitempty"`
+}
+
+// MinAge is OlderThan as a duration (validated by Load).
+func (s StatusCheck) MinAge() time.Duration {
+	d, _ := time.ParseDuration(s.OlderThan)
+	return d
 }
 
 // Agent configures remote apply agents. TokenEnv names the environment
@@ -205,6 +231,47 @@ func Load(path string) (Config, error) {
 	}
 	if c.EnrichLimit <= 0 {
 		c.EnrichLimit = 50
+	}
+	if sc := c.StatusCheck; sc != nil {
+		var cities []string
+		seen := map[string]bool{}
+		for _, city := range sc.Cities {
+			if city = strings.ToLower(strings.TrimSpace(city)); city != "" && !seen[city] {
+				seen[city] = true
+				cities = append(cities, city)
+			}
+		}
+		if len(cities) == 0 {
+			return c, fmt.Errorf("status_check: cities is required")
+		}
+		sc.Cities = cities
+		if sc.Source = strings.ToLower(strings.TrimSpace(sc.Source)); sc.Source == "" {
+			sc.Source = "all"
+		}
+		if sc.Source != "all" {
+			if _, err := sources.Get(sc.Source); err != nil {
+				return c, fmt.Errorf("status_check: %w", err)
+			}
+		}
+		switch sc.Category = strings.ToLower(strings.TrimSpace(sc.Category)); sc.Category {
+		case "":
+			sc.Category = "rent"
+		case "rent", "buy", "newbuild", "all":
+		default:
+			return c, fmt.Errorf("status_check: category must be rent, buy, newbuild or all")
+		}
+		if sc.Limit < 0 {
+			return c, fmt.Errorf("status_check: limit must be 0 or more")
+		}
+		if sc.Limit == 0 {
+			sc.Limit = 50
+		}
+		if sc.OlderThan == "" {
+			sc.OlderThan = "24h"
+		}
+		if d, err := time.ParseDuration(sc.OlderThan); err != nil || d <= 0 {
+			return c, fmt.Errorf("status_check: invalid older_than %q", sc.OlderThan)
+		}
 	}
 	if d, err := time.ParseDuration(c.Interval); err != nil {
 		return c, fmt.Errorf("interval: %w", err)

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadMultipleWatches(t *testing.T) {
@@ -290,5 +291,35 @@ func TestLoadMaxFloodDepth(t *testing.T) {
 	}
 	if _, err := load(", max_flood_depth: -1"); err == nil {
 		t.Fatal("negative depth accepted")
+	}
+}
+
+func TestLoadStatusCheck(t *testing.T) {
+	dir := t.TempDir()
+	load := func(body string) (Config, error) {
+		p := filepath.Join(dir, "m.yaml")
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(p)
+	}
+	c, err := load("status_check:\n  cities: [Utrecht, ' amersfoort ', utrecht]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := c.StatusCheck
+	if sc == nil || strings.Join(sc.Cities, ",") != "utrecht,amersfoort" || sc.Source != "all" || sc.Category != "rent" || sc.Limit != 50 || sc.MinAge() != 24*time.Hour {
+		t.Fatalf("defaults: %+v", sc)
+	}
+	for _, bad := range []string{
+		"status_check: {cities: []}",
+		"status_check: {cities: [utrecht], category: rentals}",
+		"status_check: {cities: [utrecht], source: nosuch}",
+		"status_check: {cities: [utrecht], limit: -1}",
+		"status_check: {cities: [utrecht], older_than: soon}",
+	} {
+		if _, err := load(bad + "\n"); err == nil {
+			t.Errorf("%s: accepted", bad)
+		}
 	}
 }

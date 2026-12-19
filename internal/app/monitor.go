@@ -253,6 +253,9 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 		log.Debug("listing refreshed", "source", r.Source, "id", r.ID, "city", r.City)
 	}
 	log.Info("listings refreshed", "fetched", fetchedOK, "failed", fetchFailed)
+	if err := runStatusCheck(ctx, s, c, refreshed); err != nil {
+		return err
+	}
 	var floodClient *flood.Client
 	for _, w := range c.Watches {
 		initialized := initializedAtStart[w.Name]
@@ -392,6 +395,9 @@ func runWatchList(args []string) error {
 	}
 	fmt.Printf("Monitoring preferences (%s)\n", *path)
 	fmt.Printf("Interval: %s | Refresh after: %s | Notify existing: %t\n", c.Interval, c.RefreshAfter, c.NotifyExisting)
+	if sc := c.StatusCheck; sc != nil {
+		fmt.Printf("Status check: %s %s in %s, up to %d listings per cycle, each at most every %s\n", sc.Source, sc.Category, strings.Join(sc.Cities, ", "), sc.Limit, sc.OlderThan)
+	}
 	if len(c.Watches) == 0 {
 		fmt.Println("No watch rules configured")
 	}
@@ -590,4 +596,56 @@ func refreshListing(ctx context.Context, s *store.Store, r model.ListingRef, int
 		return l, "", code, retry, fetchErr, err
 	}
 	return l, "", code, retry, fetchErr, nil
+}
+
+// runStatusCheck is the config's status_check: up to its limit of listing
+// pages in its cities, checked like the watches' listings so the market
+// statistics know their status. Listings refreshed this cycle are skipped.
+func runStatusCheck(ctx context.Context, s *store.Store, c monitor.Config, refreshed map[string]bool) error {
+	sc := c.StatusCheck
+	if sc == nil {
+		return nil
+	}
+	log := logging.For(ctx, logging.ComponentMonitor)
+	cutoff := time.Now().Add(-sc.MinAge())
+	checked, failed := 0, 0
+	for _, city := range sc.Cities {
+		if checked >= sc.Limit {
+			break
+		}
+		// Ask for enough to cover listings this cycle already refreshed.
+		refs, err := s.StatusCandidates(ctx, sc.Source, city, sc.Category, cutoff, sc.Limit-checked+len(refreshed))
+		if err != nil {
+			return err
+		}
+		for _, r := range refs {
+			if checked >= sc.Limit {
+				break
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			key := r.Source + "|" + r.ID
+			if refreshed[key] {
+				continue
+			}
+			refreshed[key] = true
+			_, _, code, _, fetchErr, err := refreshListing(ctx, s, r, c.StatusRefresh.Interval)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err != nil {
+				return err
+			}
+			checked++
+			if fetchErr != nil {
+				failed++
+				logFetchFailure(log, code)("status check fetch failed", "source", r.Source, "id", r.ID, "http_status", code, "err", fetchErr)
+			}
+		}
+	}
+	if checked > 0 {
+		log.Info("status check", "checked", checked, "failed", failed)
+	}
+	return nil
 }

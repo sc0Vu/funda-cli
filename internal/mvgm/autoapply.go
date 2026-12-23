@@ -33,9 +33,19 @@ type Req struct {
 	Status   string    `json:"status"` // the card's status text
 }
 
-// Full reports a card without a stage: MVGM registered interest but has
-// no viewings left ("There are currently no more viewings possible").
-func (r Req) Full() bool { return r.Stage == "" }
+// fullRE matches MVGM's card text for a listing without viewings left.
+var fullRE = regexp.MustCompile(`(?i)no more viewings possible|geen bezichtigingen meer mogelijk`)
+
+// Full reports a card without a stage whose status says MVGM registered
+// interest but has no viewings left ("There are currently no more
+// viewings possible"). A card without a stage but without that text is
+// not Full: a missing status dot may also mean the page layout changed,
+// and AutoApply must not remove every card then.
+func (r Req) Full() bool { return r.Stage == "" && fullRE.MatchString(r.Status) }
+
+// Unknown reports a card without a stage that is not Full: AutoApply
+// leaves it alone.
+func (r Req) Unknown() bool { return r.Stage == "" && !r.Full() }
 
 // Open reports whether r holds one of the account's request slots.
 func (r Req) Open() bool { return r.Stage != "" && r.Stage != StageInterest }
@@ -210,8 +220,14 @@ func Submit(ctx context.Context, run func(string) (string, error), hash string, 
 		}
 		log("form step", "step", st.Step)
 		if st.Step == "verklaring" {
-			if _, err := run(`(() => { const c = document.querySelector('#verklaring input[type=checkbox][name="obj` + hash + `"]'); if (c && !c.checked) c.click(); return String(!!c && c.checked); })()`); err != nil {
+			ticked, err := run(`(() => { const c = document.querySelector('#verklaring input[type=checkbox][name="obj` + hash + `"]'); if (c && !c.checked) c.click(); return String(!!c && c.checked); })()`)
+			if err != nil {
 				return err
+			}
+			// Without this listing ticked, "Send form" would request only
+			// the similar homes.
+			if ticked != "true" {
+				return fmt.Errorf("mvgm form: this listing's checkbox (obj%s) is missing on step verklaring (page layout changed?); nothing sent", hash)
 			}
 			if dryRun {
 				log("dry run: stopping before Send form")
@@ -372,6 +388,10 @@ func AutoApply(ctx context.Context, listing string, dryRun bool, grace time.Dura
 	open := 0
 	// remove withdraws r on the site (not in a dry run).
 	remove := func(r Req, why string) error {
+		if r.Hash == "" {
+			log("card has no listing link; leaving it", "request", r.Label, "reason", why)
+			return nil
+		}
 		if dryRun {
 			log("dry run: would remove", "request", r.Label, "reason", why)
 			return nil
@@ -384,6 +404,10 @@ func AutoApply(ctx context.Context, listing string, dryRun bool, grace time.Dura
 		return nil
 	}
 	for _, r := range reqs {
+		if r.Unknown() {
+			log("card has no status (page layout changed?); leaving it", "request", r.Label, "status", r.Status)
+			continue
+		}
 		if r.Hash == hash {
 			switch {
 			case r.Open():

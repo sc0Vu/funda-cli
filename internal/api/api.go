@@ -433,11 +433,16 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 
 // listStats serves GET /api/v1/stats: listings on the market, new and
 // gone per day, month or year (see STATS.md). Parameters follow "funda
-// stats": source, category, city (comma separated), postcode, by, from, to.
+// stats": source, category, city (comma separated), postcode, by, from, to,
+// segment.
 func (srv Server) listStats(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
 	f, err := stats.ParseFilter(v.Get("source"), v.Get("category"), v.Get("city"), v.Get("postcode"), v.Get("by"), v.Get("from"), v.Get("to"))
 	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if f.Segment, err = stats.ParseSegment(v.Get("segment"), f.Category); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

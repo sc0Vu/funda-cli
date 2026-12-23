@@ -34,6 +34,10 @@ type Filter struct {
 	// StatusSince is the first day of the status history (set by Load);
 	// periods ending before it get no status counts. Zero: no limit.
 	StatusSince time.Time
+	// Segment splits the whole report range by a listing property:
+	// "price", "area", "bedrooms", "energy" or "postcode"; "" for none.
+	// See ParseSegment.
+	Segment string
 }
 
 // Period is one row of a report.
@@ -81,6 +85,64 @@ type Period struct {
 	TakenTimed        int     `json:"taken_timed"`
 	MedianDaysToTaken float64 `json:"median_days_to_taken,omitempty"`
 	AvgDaysToTaken    float64 `json:"avg_days_to_taken,omitempty"`
+	// MonthsOfSupply: how many months the available listings at the
+	// period's end would last at the period's rate of taken listings.
+	// Zero when nothing was taken or statuses are not tracked.
+	MonthsOfSupply float64 `json:"months_of_supply,omitempty"`
+
+	// Left split by the listing's last known status before it left:
+	// under option, rented or sold (LeftTaken), available (LeftAvailable:
+	// let or sold between two checks, or withdrawn) or never checked.
+	LeftTaken     int `json:"left_taken"`
+	LeftAvailable int `json:"left_available"`
+	LeftUnchecked int `json:"left_unchecked"`
+
+	// Reopened: listings available again after under option, rented or
+	// sold (a deal fell through). Relisted: available again after the
+	// monitor confirmed them removed.
+	Reopened int `json:"reopened"`
+	Relisted int `json:"relisted"`
+
+	// PriceCuts counts recorded price drops in the period (the monitor
+	// records them for the listings it refreshes); MedianPriceCutPct is
+	// their median size in percent of the old price.
+	PriceCuts         int     `json:"price_cuts"`
+	MedianPriceCutPct float64 `json:"median_price_cut_pct,omitempty"`
+	// DaysToCut: from first seen to the listing's first price drop, for
+	// first drops in the period of listings new since the first full sync.
+	CutTimed        int     `json:"cut_timed"`
+	MedianDaysToCut float64 `json:"median_days_to_cut,omitempty"`
+
+	// MedianPriceListed: median asking price of the listings on the market
+	// at the period's end, at their latest known price.
+	MedianPriceListed float64 `json:"median_price_listed,omitempty"`
+
+	// Rental costs of the period's new listings with fetched rental
+	// details; zero when none is known.
+	MedianServiceCost    float64 `json:"median_service_cost,omitempty"`
+	MedianDeposit        float64 `json:"median_deposit,omitempty"`
+	MedianRequiredIncome float64 `json:"median_required_income,omitempty"`
+}
+
+// Segment is one group of a segmented report, over the whole report range.
+type Segment struct {
+	// Segment is the group's label, e.g. "€1,000–1,500", "60–80 m²", "2",
+	// "A", "3511" or "unknown".
+	Segment string `json:"segment"`
+	// Listings on the market at any time in the range.
+	Listings int `json:"listings"`
+	// MedianPrice of those listings with a known price.
+	MedianPrice float64 `json:"median_price,omitempty"`
+	// Taken, TakenTimed, MedianDaysToTaken and AvgDaysToTaken as in
+	// Period, over the range.
+	Taken             int     `json:"taken"`
+	TakenTimed        int     `json:"taken_timed"`
+	MedianDaysToTaken float64 `json:"median_days_to_taken,omitempty"`
+	AvgDaysToTaken    float64 `json:"avg_days_to_taken,omitempty"`
+	// PriceCut counts listings with a recorded price drop in the range;
+	// MedianPriceCutPct is the median size of those drops.
+	PriceCut          int     `json:"price_cut"`
+	MedianPriceCutPct float64 `json:"median_price_cut_pct,omitempty"`
 }
 
 // Report is the result of Compute.
@@ -101,6 +163,31 @@ type Report struct {
 	// StatusSince is the day the status history started.
 	StatusSince string   `json:"status_since,omitempty"`
 	Periods     []Period `json:"periods"`
+	// SegmentBy and Segments: the report range split by Filter.Segment;
+	// empty without one.
+	SegmentBy string    `json:"segment_by,omitempty"`
+	Segments  []Segment `json:"segments,omitempty"`
+}
+
+// Segments are the properties a report can be split by.
+var Segments = []string{"price", "area", "bedrooms", "energy", "postcode"}
+
+// ParseSegment validates a segment name for a category ("" for none).
+// Price bands differ for renting and buying, so "price" needs one category.
+func ParseSegment(v, category string) (string, error) {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if v == "" || v == "none" {
+		return "", nil
+	}
+	for _, s := range Segments {
+		if v == s {
+			if v == "price" && (category == "" || category == "all") {
+				return "", fmt.Errorf("segment price needs a category: rent, buy or newbuild")
+			}
+			return v, nil
+		}
+	}
+	return "", fmt.Errorf("unknown segment %q (use %s)", v, strings.Join(Segments, ", "))
 }
 
 // ParseBy normalizes a granularity name.
@@ -230,12 +317,17 @@ func Compute(rows []store.StatRow, f Filter) (Report, error) {
 		rep.Postcodes = []string{}
 	}
 	type item struct {
-		group                string
-		first, last, removed time.Time
-		price, area          float64
-		parsed               bool
-		matches              bool
-		events               []event
+		group                    string
+		first, last, removed     time.Time
+		price, area              float64
+		parsed                   bool
+		matches                  bool
+		events                   []event
+		drops                    []drop
+		category, postcode       string
+		energy                   string
+		bedrooms                 int
+		service, deposit, income float64
 	}
 	items := make([]item, 0, len(rows))
 	perDay := map[string]map[time.Time]int{}
@@ -248,7 +340,9 @@ func Compute(rows []store.StatRow, f Filter) (Report, error) {
 		if err1 != nil || err2 != nil {
 			continue
 		}
-		it := item{group: groupKey(r), first: first, last: last, price: r.Price, area: r.LivingArea, parsed: r.Parsed}
+		it := item{group: groupKey(r), first: first, last: last, price: r.Price, area: r.LivingArea, parsed: r.Parsed,
+			category: r.Category, postcode: r.PostalCode, energy: r.EnergyLabel, bedrooms: r.Bedrooms,
+			service: r.ServiceCost, deposit: r.Deposit, income: r.RequiredIncome}
 		if r.RemovedAt != "" {
 			it.removed, _ = day(r.RemovedAt)
 		}
@@ -256,6 +350,18 @@ func Compute(rows []store.StatRow, f Filter) (Report, error) {
 		for _, e := range r.Events {
 			if d, err := day(e.ObservedAt); err == nil {
 				it.events = append(it.events, event{d, e.Status})
+			}
+		}
+		// Drops on a page that was not the listing (an MVGM redirect to the
+		// overview read as "€500") and cuts of half the price or more are
+		// parse errors, not price cuts.
+		for _, d := range r.Drops {
+			t, err := day(d.RecordedAt)
+			if err != nil || !r.Parsed || d.From <= 0 || d.To <= 0 || d.To >= d.From {
+				continue
+			}
+			if pct := (d.From - d.To) / d.From * 100; pct < maxCutPct {
+				it.drops = append(it.drops, drop{t, pct})
 			}
 		}
 		if perDay[it.group] == nil {
@@ -337,6 +443,18 @@ func Compute(rows []store.StatRow, f Filter) (Report, error) {
 	syncDays := map[time.Time]bool{}
 	prices := make([][]float64, len(starts))
 	perM2 := make([][]float64, len(starts))
+	listed := make([][]float64, len(starts))
+	cutPcts := make([][]float64, len(starts))
+	cutDays := make([][]float64, len(starts))
+	service := make([][]float64, len(starts))
+	deposit := make([][]float64, len(starts))
+	income := make([][]float64, len(starts))
+	type segAcc struct {
+		Segment
+		order                 int
+		prices, days, cutPcts []float64
+	}
+	segs := map[string]*segAcc{}
 	for _, it := range items {
 		if !it.matches {
 			continue
@@ -357,9 +475,21 @@ func Compute(rows []store.StatRow, f Filter) (Report, error) {
 		if end.Before(start) {
 			continue // a stray that left before its group's first full sync
 		}
+		var seg *segAcc
 		if s, e := maxTime(start, from), minTime(end, to); !s.After(e) {
 			diff[index(s)]++
 			diff[index(e)+1]--
+			if f.Segment != "" {
+				label, order := segmentOf(f.Segment, it.category, it.price, it.area, it.parsed, it.bedrooms, it.energy, it.postcode)
+				if seg = segs[label]; seg == nil {
+					seg = &segAcc{Segment: Segment{Segment: label}, order: order}
+					segs[label] = seg
+				}
+				seg.Listings++
+				if it.price > 0 && it.parsed {
+					seg.prices = append(seg.prices, it.price)
+				}
+			}
 		}
 		if it.first.After(baseline[it.group]) && inRange(it.first, from, to) {
 			i := index(it.first)
@@ -371,11 +501,83 @@ func Compute(rows []store.StatRow, f Filter) (Report, error) {
 					perM2[i] = append(perM2[i], it.price/it.area)
 				}
 			}
-		}
-		if left && inRange(end, from, to) {
-			rep.Periods[index(end)].Left++
+			if it.service > 0 {
+				service[i] = append(service[i], it.service)
+			}
+			if it.deposit > 0 {
+				deposit[i] = append(deposit[i], it.deposit)
+			}
+			if it.income > 0 {
+				income[i] = append(income[i], it.income)
+			}
 		}
 		evs := states(it.events)
+		if left && inRange(end, from, to) {
+			p := &rep.Periods[index(end)]
+			p.Left++
+			last := ""
+			for _, e := range evs {
+				if e.day.After(end) {
+					break
+				}
+				last = e.status
+			}
+			switch last {
+			case "":
+				p.LeftUnchecked++
+			case "active":
+				p.LeftAvailable++
+			default:
+				p.LeftTaken++
+			}
+		}
+		// Asking price of the listings on the market at each period's end.
+		if it.price > 0 && it.parsed {
+			for i, pt := range ends {
+				if !pt.Before(start) && !pt.After(end) && !(left && !pt.Before(end)) {
+					listed[i] = append(listed[i], it.price)
+				}
+			}
+		}
+		// Price drops; the first one also times how long the asking price held.
+		cut := false
+		for k, d := range it.drops {
+			if !inRange(d.day, from, to) {
+				continue
+			}
+			i := index(d.day)
+			rep.Periods[i].PriceCuts++
+			cutPcts[i] = append(cutPcts[i], d.pct)
+			if k == 0 && it.first.After(baseline[it.group]) && !d.day.Before(it.first) {
+				rep.Periods[i].CutTimed++
+				cutDays[i] = append(cutDays[i], d.day.Sub(it.first).Hours()/24)
+			}
+			if seg != nil {
+				seg.cutPcts = append(seg.cutPcts, d.pct)
+				cut = true
+			}
+		}
+		if cut {
+			seg.PriceCut++
+		}
+		// Back on the market: available again after a deal (reopened) or
+		// after confirmed removal (relisted).
+		prev := ""
+		for _, e := range it.events {
+			switch e.status {
+			case "active", "under_option", "unavailable", "removed":
+			default:
+				continue
+			}
+			if e.status == "active" && prev != "" && prev != "active" && inRange(e.day, from, to) && !e.day.Before(f.StatusSince) {
+				if prev == "removed" {
+					rep.Periods[index(e.day)].Relisted++
+				} else {
+					rep.Periods[index(e.day)].Reopened++
+				}
+			}
+			prev = e.status
+		}
 		if len(evs) > 0 {
 			rep.StatusKnown++
 		}
@@ -419,9 +621,16 @@ func Compute(rows []store.StatRow, f Filter) (Report, error) {
 			if gone {
 				rep.Periods[i].TakenGone++
 			}
+			if seg != nil {
+				seg.Taken++
+			}
 			if it.first.After(baseline[it.group]) && !d.Before(it.first) {
 				rep.Periods[i].TakenTimed++
 				takenDays[i] = append(takenDays[i], d.Sub(it.first).Hours()/24)
+				if seg != nil {
+					seg.TakenTimed++
+					seg.days = append(seg.days, d.Sub(it.first).Hours()/24)
+				}
 			}
 		}
 		for k, e := range evs {
@@ -457,8 +666,111 @@ func Compute(rows []store.StatRow, f Filter) (Report, error) {
 		rep.Periods[i].AvgDaysToTaken = mean(takenDays[i])
 		rep.Periods[i].MedianPrice = median(prices[i])
 		rep.Periods[i].MedianPricePerM2 = median(perM2[i])
+		p := &rep.Periods[i]
+		p.MedianPriceListed = median(listed[i])
+		p.MedianPriceCutPct = median1(cutPcts[i])
+		p.MedianDaysToCut = median(cutDays[i])
+		p.MedianServiceCost = median(service[i])
+		p.MedianDeposit = median(deposit[i])
+		p.MedianRequiredIncome = median(income[i])
+		if p.StatusTracked && p.Taken > 0 {
+			days := ends[i].Sub(starts[i]).Hours()/24 + 1
+			p.MonthsOfSupply = round1(float64(p.Available) / (float64(p.Taken) / days * daysPerMonth))
+		}
+	}
+	if f.Segment != "" {
+		rep.SegmentBy = f.Segment
+		rep.Segments = []Segment{}
+		list := make([]*segAcc, 0, len(segs))
+		for _, s := range segs {
+			s.MedianPrice = median(s.prices)
+			s.MedianDaysToTaken = median(s.days)
+			s.AvgDaysToTaken = mean(s.days)
+			s.MedianPriceCutPct = median1(s.cutPcts)
+			list = append(list, s)
+		}
+		sort.Slice(list, func(i, j int) bool {
+			a, b := list[i], list[j]
+			if a.order != b.order {
+				return a.order < b.order
+			}
+			if a.Listings != b.Listings {
+				return a.Listings > b.Listings
+			}
+			return a.Segment.Segment < b.Segment.Segment
+		})
+		for _, s := range list {
+			rep.Segments = append(rep.Segments, s.Segment)
+		}
 	}
 	return rep, nil
+}
+
+// maxCutPct: a recorded drop this large (in percent) is a parse error.
+const maxCutPct = 50
+
+// daysPerMonth turns a daily rate into a monthly one.
+const daysPerMonth = 30.44
+
+// unknownOrder sorts the "unknown" segment last.
+const unknownOrder = 1000
+
+type band struct {
+	below float64 // upper bound, exclusive; 0 for the last band
+	label string
+}
+
+var (
+	rentBands = []band{{1000, "< €1,000"}, {1500, "€1,000–1,500"}, {2000, "€1,500–2,000"}, {2500, "€2,000–2,500"}, {0, "≥ €2,500"}}
+	buyBands  = []band{{300000, "< €300k"}, {400000, "€300–400k"}, {500000, "€400–500k"}, {750000, "€500–750k"}, {1000000, "€750k–1M"}, {0, "≥ €1M"}}
+	areaBands = []band{{40, "< 40 m²"}, {60, "40–60 m²"}, {80, "60–80 m²"}, {100, "80–100 m²"}, {150, "100–150 m²"}, {0, "≥ 150 m²"}}
+)
+
+func inBand(v float64, bands []band) (string, int) {
+	for i, b := range bands {
+		if b.below == 0 || v < b.below {
+			return b.label, i
+		}
+	}
+	return "unknown", unknownOrder
+}
+
+// segmentOf is the segment label of a listing and its sort order; equal
+// orders sort by listings, most first (postcode areas).
+func segmentOf(by, category string, price, area float64, parsed bool, bedrooms int, energy, postcode string) (string, int) {
+	switch by {
+	case "price":
+		if price <= 0 || !parsed {
+			break
+		}
+		if category == "rent" {
+			return inBand(price, rentBands)
+		}
+		return inBand(price, buyBands)
+	case "area":
+		if area > 0 {
+			return inBand(area, areaBands)
+		}
+	case "bedrooms":
+		// 0 is a studio, or a page that did not say.
+		if !parsed {
+			break
+		}
+		if bedrooms >= 5 {
+			return "5+", 5
+		}
+		return fmt.Sprint(bedrooms), bedrooms
+	case "energy":
+		// One group per letter: A holds A+ to A++++ and A1 to A4.
+		if e := strings.ToUpper(strings.TrimSpace(energy)); e != "" && e[0] >= 'A' && e[0] <= 'G' {
+			return e[:1], int(e[0] - 'A')
+		}
+	case "postcode":
+		if len(postcode) >= 4 {
+			return postcode[:4], 0
+		}
+	}
+	return "unknown", unknownOrder
 }
 
 // groupKey is the sync group of a row: city-scoped sources sync each city
@@ -520,6 +832,21 @@ func median(v []float64) float64 {
 	return float64(int64(m + 0.5))
 }
 
+// median1 is the median rounded to one decimal.
+func median1(v []float64) float64 {
+	if len(v) == 0 {
+		return 0
+	}
+	sort.Float64s(v)
+	m := v[len(v)/2]
+	if len(v)%2 == 0 {
+		m = (v[len(v)/2-1] + m) / 2
+	}
+	return round1(m)
+}
+
+func round1(v float64) float64 { return float64(int64(v*10+0.5)) / 10 }
+
 func inRange(t, from, to time.Time) bool { return !t.Before(from) && !t.After(to) }
 func maxTime(a, b time.Time) time.Time {
 	if a.After(b) {
@@ -538,6 +865,12 @@ func orAll(v string) string {
 		return "all"
 	}
 	return v
+}
+
+// drop is one dated price drop, in percent of the old price.
+type drop struct {
+	day time.Time
+	pct float64
 }
 
 // event is one dated status observation.

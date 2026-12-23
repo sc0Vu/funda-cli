@@ -30,15 +30,19 @@ func runStats(ctx context.Context, s *store.Store, args []string) error {
 	by := fs.String("by", "day", "day, month or year")
 	from := fs.String("from", "", "first period: 2026, 2026-11 or 2026-11-01 (default: 30 days, 12 months or all years back)")
 	to := fs.String("to", "", "last period (default: the latest sync)")
+	segment := fs.String("segment", "", "also split the range by price, area, bedrooms, energy or postcode")
 	jsonOut := fs.Bool("json", false, "print JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return fmt.Errorf("usage: funda stats [--source NAME] [--category rent|buy|newbuild|all] [--city A,B] [--postcode AREAS] [--by day|month|year] [--from DATE] [--to DATE] [--json]")
+		return fmt.Errorf("usage: funda stats [--source NAME] [--category rent|buy|newbuild|all] [--city A,B] [--postcode AREAS] [--by day|month|year] [--from DATE] [--to DATE] [--segment price|area|bedrooms|energy|postcode] [--json]")
 	}
 	f, err := stats.ParseFilter(*source, *category, *city, *postcode, *by, *from, *to)
 	if err != nil {
+		return err
+	}
+	if f.Segment, err = stats.ParseSegment(*segment, f.Category); err != nil {
 		return err
 	}
 	rep, err := stats.Load(ctx, s, f)
@@ -91,6 +95,110 @@ func printStats(rep stats.Report) {
 		fmt.Println("Postcode filter: only listings with fetched details have a postcode.")
 	}
 	printStatusStats(rep)
+	printMarketStats(rep, prices)
+	if rep.Category == "rent" {
+		printRentStats(rep)
+	}
+	printSegments(rep, prices)
+}
+
+// printMarketStats prints price cuts, listed prices, how listings left and
+// listings back on the market.
+func printMarketStats(rep stats.Report, prices bool) {
+	fmt.Println("\nMarket:")
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
+	header := "Period\tPrice cuts (median)\tDays to first cut\t"
+	if prices {
+		header += "Median price (listed)\t"
+	}
+	fmt.Fprintln(tw, header+"Left: taken / available / unchecked\tReopened\tRelisted\t")
+	for _, p := range rep.Periods {
+		cuts := fmt.Sprint(p.PriceCuts)
+		if p.PriceCuts > 0 {
+			cuts = fmt.Sprintf("%d (%.1f%%)", p.PriceCuts, p.MedianPriceCutPct)
+		}
+		days := "-"
+		if p.CutTimed > 0 {
+			days = fmt.Sprintf("%.0f (%d)", p.MedianDaysToCut, p.CutTimed)
+		}
+		line := fmt.Sprintf("%s\t%s\t%s\t", p.Period, cuts, days)
+		if prices {
+			line += euroOrDash(p.MedianPriceListed) + "\t"
+		}
+		back := func(n int) string {
+			if !p.StatusTracked {
+				return "-"
+			}
+			return fmt.Sprint(n)
+		}
+		fmt.Fprintf(tw, "%s%d / %d / %d\t%s\t%s\t\n", line, p.LeftTaken, p.LeftAvailable, p.LeftUnchecked, back(p.Reopened), back(p.Relisted))
+	}
+	tw.Flush()
+	fmt.Println("\nPrice cuts: drops the monitor recorded in the period, median size in brackets;")
+	fmt.Println("only listings the monitor refreshes have them. Days to first cut: first seen to")
+	fmt.Println("first drop, for listings new since the first full sync (count in brackets).")
+	if prices {
+		fmt.Println("Median price (listed): listings on the market on the period's last day, at")
+		fmt.Println("their latest known price.")
+	}
+	fmt.Println("Left: by last known status before leaving: under option, rented or sold (taken);")
+	fmt.Println("available (let or sold between two checks, or withdrawn); never checked.")
+	fmt.Println("Reopened: available again after under option, rented or sold. Relisted: available")
+	fmt.Println("again after it was confirmed removed.")
+}
+
+// printRentStats prints the median rental costs of new listings.
+func printRentStats(rep stats.Report) {
+	fmt.Println("\nRental costs (new listings with fetched details):")
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
+	fmt.Fprintln(tw, "Period\tService costs\tDeposit\tRequired income\t")
+	for _, p := range rep.Periods {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t\n", p.Period, euroOrDash(p.MedianServiceCost), euroOrDash(p.MedianDeposit), euroOrDash(p.MedianRequiredIncome))
+	}
+	tw.Flush()
+	fmt.Println("\nMedians. Required income is per year.")
+}
+
+// printSegments prints the report range split by --segment.
+func printSegments(rep stats.Report, prices bool) {
+	if rep.SegmentBy == "" {
+		return
+	}
+	fmt.Printf("\nBy %s, %s to %s:\n", rep.SegmentBy, rep.From, rep.To)
+	if len(rep.Segments) == 0 {
+		fmt.Println("No listings.")
+		return
+	}
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
+	header := "Segment\tListings\t"
+	if prices {
+		header += "Median price\t"
+	}
+	fmt.Fprintln(tw, header+"Taken\tDays to taken (median / avg)\tPrice cut (median)\t")
+	for _, s := range rep.Segments {
+		line := fmt.Sprintf("%s\t%d\t", s.Segment, s.Listings)
+		if prices {
+			line += euroOrDash(s.MedianPrice) + "\t"
+		}
+		days := "-"
+		if s.TakenTimed > 0 {
+			days = fmt.Sprintf("%.0f / %.1f (%d)", s.MedianDaysToTaken, s.AvgDaysToTaken, s.TakenTimed)
+		}
+		cut := fmt.Sprint(s.PriceCut)
+		if s.PriceCut > 0 {
+			cut = fmt.Sprintf("%d (%.1f%%)", s.PriceCut, s.MedianPriceCutPct)
+		}
+		fmt.Fprintf(tw, "%s%d\t%s\t%s\t\n", line, s.Taken, days, cut)
+	}
+	tw.Flush()
+	fmt.Println("\nListings: on the market at any time in the range. Taken and days to taken as in")
+	fmt.Println("the status table. Price cut: listings with a recorded drop in the range.")
+	if rep.SegmentBy == "energy" {
+		fmt.Println("Energy: one group per letter; A holds A+ to A++++ and A1 to A4.")
+	}
+	if rep.SegmentBy == "bedrooms" {
+		fmt.Println("Bedrooms 0: a studio, or a page that did not say.")
+	}
 }
 
 // printStatusStats prints the status table: what the status history says
@@ -106,17 +214,21 @@ func printStatusStats(rep stats.Report) {
 		return
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
-	fmt.Fprintln(tw, "Period\tAvailable\tUnder option\tRented/sold\tUnknown\tTaken (gone)\tDays to taken (median / avg)\t")
+	fmt.Fprintln(tw, "Period\tAvailable\tUnder option\tRented/sold\tUnknown\tTaken (gone)\tDays to taken (median / avg)\tMonths of supply\t")
 	for _, p := range rep.Periods {
 		if !p.StatusTracked {
-			fmt.Fprintf(tw, "%s\t-\t-\t-\t-\t-\t-\t\n", p.Period)
+			fmt.Fprintf(tw, "%s\t-\t-\t-\t-\t-\t-\t-\t\n", p.Period)
 			continue
 		}
 		days := "-"
 		if p.TakenTimed > 0 {
 			days = fmt.Sprintf("%.0f / %.1f (%d)", p.MedianDaysToTaken, p.AvgDaysToTaken, p.TakenTimed)
 		}
-		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d (%d)\t%s\t\n", p.Period, p.Available, p.UnderOption, p.RentedOrSold, p.Unknown, p.Taken, p.TakenGone, days)
+		supply := "-"
+		if p.MonthsOfSupply > 0 {
+			supply = fmt.Sprintf("%.1f", p.MonthsOfSupply)
+		}
+		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d (%d)\t%s\t%s\t\n", p.Period, p.Available, p.UnderOption, p.RentedOrSold, p.Unknown, p.Taken, p.TakenGone, days, supply)
 	}
 	tw.Flush()
 	fmt.Println("\nAvailable / Under option / Rented/sold / Unknown: listings on the market on the")
@@ -125,6 +237,8 @@ func printStatusStats(rep stats.Report) {
 	fmt.Println("from the listings after last seen available (gone; a withdrawn home looks the same).")
 	fmt.Println("Days to taken: first seen to taken, for listings new since the first full sync")
 	fmt.Println("(count in brackets); only as precise as how often statuses are checked.")
+	fmt.Println("Months of supply: available at the period's end over taken per month; lower is a")
+	fmt.Println("tighter market.")
 	fmt.Println("- : before the status history started. More checks: funda stats build --city CITY.")
 }
 

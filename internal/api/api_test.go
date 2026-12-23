@@ -330,7 +330,11 @@ func TestStats(t *testing.T) {
 	if rep.Listings != 1 {
 		t.Fatalf("postcode filter: %+v", rep)
 	}
-	for _, q := range []string{"by=week", "from=yesterday", "category=castle", "source=nope", "postcode=abc", "from=2026-12&to=2026-11"} {
+	get(t, ts, "/api/v1/stats?category=rent&city=utrecht&segment=postcode", http.StatusOK, &rep)
+	if rep.SegmentBy != "postcode" || len(rep.Segments) == 0 {
+		t.Fatalf("segments: %+v", rep)
+	}
+	for _, q := range []string{"segment=price", "segment=colour", "by=week", "from=yesterday", "category=castle", "source=nope", "postcode=abc", "from=2026-12&to=2026-11"} {
 		var body map[string]string
 		get(t, ts, "/api/v1/stats?"+q, http.StatusBadRequest, &body)
 		if body["error"] == "" {

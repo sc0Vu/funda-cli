@@ -18,6 +18,7 @@ funda stats --category rent --city utrecht --by day --from 2026-12-01
 funda stats --category buy --city amstelveen,diemen --by month
 funda stats --category rent --postcode 35,1181-1189 --by month
 funda stats --category buy --by year --json
+funda stats --category buy --city utrecht --by month --segment price
 ```
 
 ```text
@@ -47,6 +48,7 @@ listings is left out of the chart (a gap), not drawn as zero.
 | `--postcode` | `postcode` | postcode areas, as in `search --postcode`: prefixes (`35` is roughly the Utrecht region) and ranges (`1181-1189`) |
 | `--by` | `by` | `day` (default), `month` or `year` |
 | `--from`, `--to` | `from`, `to` | `2026`, `2026-11` or `2026-11-01`; default: the last 30 days, the last 12 months, or all years, ending at the latest sync |
+| `--segment` | `segment` | also split the whole range by `price`, `area`, `bedrooms`, `energy` or `postcode` (see [Segments](#segments)); `price` needs a category |
 | `--json` | | print the report as JSON |
 
 `GET /api/v1/stats` takes the same parameters and returns the `--json`
@@ -55,9 +57,16 @@ report: `source`, `category`, `cities`, `postcodes`, `by`, `from`, `to`,
 `on_market`, `new`, `left`, `sync_days`, `priced`, `median_price`,
 `median_price_per_m2`, `status_tracked`, `available`, `under_option`,
 `rented_or_sold`, `unknown`, `taken`, `taken_gone`, `taken_timed`,
-`median_days_to_taken` and `avg_days_to_taken`; `status_known` counts
-listings with a recorded status and `status_since` is the day the status
-history started.
+`median_days_to_taken`, `avg_days_to_taken`, `months_of_supply`,
+`left_taken`, `left_available`, `left_unchecked`, `reopened`, `relisted`,
+`price_cuts`, `median_price_cut_pct`, `cut_timed`, `median_days_to_cut`,
+`median_price_listed`, `median_service_cost`, `median_deposit` and
+`median_required_income`; `status_known` counts listings with a recorded
+status and `status_since` is the day the status history started. With
+`segment`, `segment_by` names it and `segments` lists the groups with
+`segment`, `listings`, `median_price`, `taken`, `taken_timed`,
+`median_days_to_taken`, `avg_days_to_taken`, `price_cut` and
+`median_price_cut_pct`.
 
 ## What the columns mean
 
@@ -160,8 +169,77 @@ Status: 440 of 797 listings checked at least once, history since 2026-12-18.
   time. The real moment lies between that check and the one before it, so
   check often for sharp numbers: daily checks make it accurate to a day.
 
+- **Months of supply**: listings available at the period's end divided by
+  the listings taken per month in the period. It says how long the
+  available homes would last at the current pace: lower is a tighter
+  market. Empty when nothing was taken.
+
 The Stats page has the same table, and charts **Available**, **Under
-option**, **Taken** and **Median days to taken**.
+option**, **Taken**, **Median days to taken** and **Months of supply**.
+
+## Market
+
+A third table shows what happens to asking prices and how listings leave:
+
+```text
+   Period  Price cuts (median)  Days to first cut  Median price (listed)  Left: taken / available / unchecked  Reopened  Relisted
+  2026-11            10 (5.1%)             12 (7)                 €1,927                          0 / 0 / 150         -         -
+  2026-12            11 (6.1%)            32 (10)                 €1,850                          9 / 4 / 129        17         0
+```
+
+- **Price cuts (median)**: price drops recorded in the period, with their
+  median size in percent of the old price. Only listings the monitor
+  refreshes get price drops recorded, so these lean toward your watches.
+  Drops on a page that was not the listing, and drops of half the price or
+  more, are parse errors and left out.
+- **Days to first cut**: from first seen to the listing's first price drop,
+  for listings new since the first full sync (count in brackets): how long
+  an asking price holds.
+- **Median price (listed)**: the median asking price of every listing on the
+  market on the period's last day, not only the new ones. It uses each
+  listing's latest known price, so past periods show today's prices of the
+  homes listed then. Shown for one category only.
+- **Left: taken / available / unchecked**: the period's **Left** listings by
+  their last known status before they left. Taken: under option, rented or
+  sold, the usual end. Available: let or sold between two checks, or
+  withdrawn; funda-cli cannot tell which, so this is the most withdrawals
+  there can have been. Unchecked: no status recorded.
+- **Reopened**: listings available again after being under option, rented
+  or sold: a deal that fell through.
+- **Relisted**: listings available again after the monitor confirmed them
+  removed. Both need the status history (`-` before it).
+
+For `--category rent`, a fourth table shows the median **service costs**,
+**deposit** and **required income** (per year) of the period's new listings
+with fetched rental details. Not every source publishes these.
+
+## Segments
+
+`--segment` splits the whole report range by one property of the listing,
+to show which homes go fastest and which get their price cut:
+
+```text
+By bedrooms, 2026-10-01 to 2026-12-23:
+  Segment  Listings  Median price  Taken  Days to taken (median / avg)  Price cut (median)
+        1       129        €1,553     14                5 / 13.0 (14)            7 (6.5%)
+        2       193        €2,200     12                8 / 11.9 (12)            7 (5.7%)
+        3        55        €2,250      3                66 / 46.0 (3)            2 (1.7%)
+  unknown       196             -      0                            -                   0
+```
+
+| Segment | Groups |
+|---|---|
+| `price` | rent: < €1,000, €1,000–1,500, €1,500–2,000, €2,000–2,500, ≥ €2,500; buy and new build: < €300k, €300–400k, €400–500k, €500–750k, €750k–1M, ≥ €1M |
+| `area` | < 40, 40–60, 60–80, 80–100, 100–150, ≥ 150 m² |
+| `bedrooms` | 0 (a studio, or a page that did not say) to 4, then 5+ |
+| `energy` | one group per letter: A holds A+ to A++++ and A1 to A4 |
+| `postcode` | four-digit postcode areas, most listings first |
+
+**Listings** counts listings on the market at any time in the range;
+**unknown** holds those without fetched details. **Taken** and **days to
+taken** are as in the status table. **Price cut** counts listings with a
+recorded price drop in the range. Segments use each listing's latest known
+details. The Stats page has a **Split by** choice for this.
 
 ## How history is read
 
@@ -187,5 +265,7 @@ group's latest sync did not find has left the market.
 - Listings removed from the database are not counted. funda-cli does not
   delete listings by itself.
 - Statuses exist only from when they are first checked; there is no
-  history from before. Days to taken needs at least two checks of a
+  history from before.
+- Funda and the other sources show asking prices only, so there are no
+  sale or final rent prices. Days to taken needs at least two checks of a
   listing: one available, one taken.

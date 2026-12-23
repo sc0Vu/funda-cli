@@ -131,7 +131,13 @@ areas. They come from your own sync history, so they grow with every sync:
 ./funda stats --category rent --city utrecht --by day
 ./funda stats --category buy --city amstelveen,diemen --by month
 ./funda stats --category rent --postcode 35,1181-1189 --by month --from 2026-09
+./funda stats --category buy --city utrecht --by month --segment price
 ```
+
+They also show price cuts, how long the asking price held, the median
+asking price of everything listed, how listings left, listings back on the
+market, and median rental costs. `--segment price|area|bedrooms|energy|postcode`
+splits the range to show which homes go fastest.
 
 To see how many homes are still available, under option or rented/sold,
 and how long homes take to be rented or sold, record listing statuses for
@@ -368,7 +374,7 @@ these actions (`403`).
 | `GET /api/v1/listings/{source}/{id}` | One listing plus `first_seen_at`, `last_seen_at`, `rental_details`, `lifecycle`, `price_drops` and `applied_at`. |
 | `GET /api/v1/sources` | Registered sources with their categories, `apply_limit` (open applications allowed, if capped) and `withdraw` (funda can remove applications on the site). |
 | `GET /api/v1/cities` | Cities with their number of known listings. |
-| `GET /api/v1/stats` | Market statistics as in `funda stats --json`. Query parameters: `source`, `category`, `city` (comma separated), `postcode`, `by` (`day`, `month`, `year`), `from`, `to`. See [STATS.md](STATS.md). |
+| `GET /api/v1/stats` | Market statistics as in `funda stats --json`. Query parameters: `source`, `category`, `city` (comma separated), `postcode`, `by` (`day`, `month`, `year`), `from`, `to`, `segment`. See [STATS.md](STATS.md). |
 | `GET /api/v1/watches` | `{"configured", "config_path", "watches": [...]}`: each watch's filters (including `max_flood_depth` and `show_flood` when set), providers (name and type only), whether it is initialized, and alert counts by status. |
 | `GET /api/v1/watches/{name}/matches` | Active listings that pass the watch's filters now (`max_flood_depth` uses cached flood data only and keeps listings without it), with `baseline`, `applied_at` and `last_notified_at`, cheapest first: `{"watch", "items", "total", "truncated"}`. At most the 1000 cheapest across all the watch's cities are returned; `total` counts all matches and `truncated` says if more exist. |
 | `GET /api/v1/notifications` | Alert history, newest first: `watch`, `provider`, `event_type` (`new_match`, `reopened`, `price_drop`), `status`, `attempts`, `last_error` and the listing. Query parameters: `watch`, `status` (`pending`, `sending`, `sent`, `failed`, `skipped`), `limit`, `offset`. |

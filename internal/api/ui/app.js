@@ -339,9 +339,28 @@ async function drawMonitor(gen) {
 
 // ---------- market statistics ----------
 
-const STAT_FILTERS = ["source", "category", "city", "postcode", "by", "from", "to", "metric", "chart"];
+const STAT_FILTERS = ["source", "category", "city", "postcode", "by", "from", "to", "segment", "metric", "chart"];
 const STAT_METRICS = [["on_market", "On market"], ["new", "New"], ["left", "Left"], ["median_price", "Median price (new)"], ["median_price_per_m2", "Median €/m² (new)"],
-  ["available", "Available (period end)"], ["under_option", "Under option (period end)"], ["taken", "Taken"], ["median_days_to_taken", "Median days to taken"]];
+  ["available", "Available (period end)"], ["under_option", "Under option (period end)"], ["taken", "Taken"], ["median_days_to_taken", "Median days to taken"],
+  ["months_of_supply", "Months of supply"], ["price_cuts", "Price cuts"], ["median_price_cut_pct", "Median price cut"], ["median_days_to_cut", "Median days to first cut"],
+  ["median_price_listed", "Median price (listed)"], ["reopened", "Reopened"], ["relisted", "Relisted"],
+  ["median_service_cost", "Median service costs (new)"], ["median_required_income", "Median required income (new)"]];
+// Status metrics have no value before the status history started.
+const STATUS_METRICS = ["available", "under_option", "taken", "median_days_to_taken", "months_of_supply", "reopened", "relisted"];
+// Metrics that are missing, not zero, when nothing was measured: a gap.
+const GAP_METRICS = ["months_of_supply"];
+// What a gap means, per metric (default: no priced new listings).
+const GAP_TEXT = { median_days_to_taken: "nothing taken", months_of_supply: "nothing taken", median_price_cut_pct: "no price cuts",
+  median_days_to_cut: "no first cuts", median_price_listed: "no priced listings", median_service_cost: "no rental details", median_required_income: "no rental details" };
+
+// statFormat formats a metric's values for the chart.
+function statFormat(metric) {
+  if (metric === "median_days_to_taken" || metric === "median_days_to_cut") return (n) => Math.round(n) + " days";
+  if (metric === "months_of_supply") return (n) => n.toFixed(1) + " mo";
+  if (metric === "median_price_cut_pct") return (n) => n.toFixed(1) + "%";
+  if (metric.startsWith("median")) return (n) => euro.format(n);
+  return (n) => Math.round(n).toLocaleString("nl-NL");
+}
 
 async function renderStats(gen, params) {
   if (!sourcesCache || !citiesCache) {
@@ -383,11 +402,59 @@ async function renderStats(gen, params) {
       h("div", { class: "tabs" },
         h("button", { "aria-pressed": kind === "line" ? "true" : "false", onclick: switchChart("line") }, "Line"),
         h("button", { "aria-pressed": kind === "bar" ? "true" : "false", onclick: switchChart("bar") }, "Bar"))),
-    statsChart(rep.periods, metric, metric === "median_days_to_taken" ? (n) => Math.round(n) + " days" : metric.startsWith("median") ? (n) => euro.format(n) : (n) => Math.round(n).toLocaleString("nl-NL"), STAT_METRICS.find(([k]) => k === metric)[1], kind),
+    statsChart(rep.periods, metric, statFormat(metric), STAT_METRICS.find(([k]) => k === metric)[1], kind),
     table,
     h("p", { class: "muted" }, "On market: listed at any time in the period. New: first seen by sync then (not counting a source's first full sync). Left: last seen then, gone since. Syncs: days with a sync; after a gap, new and left pile up on the next sync. Prices: new listings with fetched details.",
       rep.postcodes.length ? " Postcode filter: only listings with fetched details have a postcode." : ""),
-    statusTable(rep));
+    statusTable(rep),
+    marketTable(rep, prices),
+    ...[rep.category === "rent" && rentTable(rep), segmentTable(rep, prices)].filter(Boolean));
+}
+
+// statsTable is a table of rows (arrays of cells) under a heading, with a
+// note below; the first column is left-aligned.
+function statsTable(title, head, rows, note) {
+  return h("div", {}, h("h3", {}, title),
+    h("table", {},
+      h("thead", {}, h("tr", {}, head.map((t, i) => h("th", { class: i ? "num" : undefined }, t)))),
+      h("tbody", {}, rows.map((r) => h("tr", {}, r.map((v, i) => h("td", { class: i ? "num" : undefined }, v)))))),
+    h("p", { class: "muted" }, note));
+}
+
+// marketTable shows price cuts, listed prices, how listings left and
+// listings back on the market.
+function marketTable(rep, prices) {
+  const head = ["Period", "Price cuts (median)", "Days to first cut"].concat(prices ? ["Median price (listed)"] : [], ["Left: taken / available / unchecked", "Reopened", "Relisted"]);
+  const rows = rep.periods.slice().reverse().map((p) => [p.period,
+    p.price_cuts ? `${p.price_cuts} (${p.median_price_cut_pct.toFixed(1)}%)` : "0",
+    p.cut_timed ? `${Math.round(p.median_days_to_cut)} (${p.cut_timed})` : "–"]
+    .concat(prices ? [p.median_price_listed > 0 ? fmtPrice(p.median_price_listed) : "–"] : [],
+      [`${p.left_taken} / ${p.left_available} / ${p.left_unchecked}`, p.status_tracked ? p.reopened : "–", p.status_tracked ? p.relisted : "–"]));
+  return statsTable("Market", head, rows, "Price cuts: drops the monitor recorded in the period (only listings it refreshes have them), median size in brackets. Days to first cut: first seen to first drop, for listings new since the first full sync (count in brackets)." +
+    (prices ? " Median price (listed): listings on the market on the period's last day, at their latest known price." : "") +
+    " Left, by last known status before leaving: under option, rented or sold (taken); available (let or sold between two checks, or withdrawn); never checked. Reopened: available again after under option, rented or sold. Relisted: available again after it was confirmed removed.");
+}
+
+// rentTable shows the median rental costs of new listings.
+function rentTable(rep) {
+  const money = (n) => (n > 0 ? fmtPrice(n) : "–");
+  return statsTable("Rental costs", ["Period", "Service costs", "Deposit", "Required income"],
+    rep.periods.slice().reverse().map((p) => [p.period, money(p.median_service_cost), money(p.median_deposit), money(p.median_required_income)]),
+    "Medians over the period's new listings with fetched rental details. Required income is per year.");
+}
+
+// segmentTable shows the report range split by the chosen segment.
+function segmentTable(rep, prices) {
+  if (!rep.segment_by) return null;
+  const head = ["Segment", "Listings"].concat(prices ? ["Median price"] : [], ["Taken", "Days to taken (median / avg)", "Price cut (median)"]);
+  const rows = (rep.segments || []).map((s) => [s.segment, s.listings]
+    .concat(prices ? [s.median_price > 0 ? fmtPrice(s.median_price) : "–"] : [],
+      [s.taken, s.taken_timed ? `${Math.round(s.median_days_to_taken)} / ${s.avg_days_to_taken.toFixed(1)} (${s.taken_timed})` : "–",
+        s.price_cut ? `${s.price_cut} (${s.median_price_cut_pct.toFixed(1)}%)` : "0"]));
+  return statsTable(`By ${rep.segment_by}, ${rep.from} to ${rep.to}`, head, rows,
+    "Listings: on the market at any time in the range; unknown: no fetched details. Taken and days to taken as in the status table. Price cut: listings with a recorded drop in the range." +
+    (rep.segment_by === "energy" ? " One group per letter: A holds A+ to A++++ and A1 to A4." : "") +
+    (rep.segment_by === "bedrooms" ? " 0: a studio, or a page that did not say." : ""));
 }
 
 // statusTable shows the status history: listings on the market at each
@@ -399,16 +466,16 @@ function statusTable(rep) {
     h("code", {}, "funda stats build --city CITY"), "; the monitor records statuses for its watches too.");
   if (!rep.status_known) return h("div", {}, intro, cover);
   const days = (p) => (p.taken_timed ? `${Math.round(p.median_days_to_taken)} / ${p.avg_days_to_taken.toFixed(1)} (${p.taken_timed})` : "–");
-  const head = ["Period", "Available", "Under option", "Rented/sold", "Unknown", "Taken (gone)", "Days to taken (median / avg)"];
+  const head = ["Period", "Available", "Under option", "Rented/sold", "Unknown", "Taken (gone)", "Days to taken (median / avg)", "Months of supply"];
   return h("div", {}, intro, cover,
     h("table", {},
       h("thead", {}, h("tr", {}, head.map((t, i) => h("th", { class: i ? "num" : undefined }, t)))),
       h("tbody", {}, rep.periods.slice().reverse().map((p) => h("tr", {},
         h("td", {}, p.period),
         p.status_tracked
-          ? [p.available, p.under_option, p.rented_or_sold, p.unknown, `${p.taken} (${p.taken_gone})`, days(p)].map((v) => h("td", { class: "num" }, v))
-          : [0, 1, 2, 3, 4, 5].map(() => h("td", { class: "num muted" }, "–")))))),
-    h("p", { class: "muted" }, "Available, under option, rented/sold and unknown: listings on the market on the period's last day, by last known status (unknown: never checked, or the check failed or showed an unrecognised status). Taken: seen available, then under option, rented or sold in the period, or gone from the listings after last seen available (gone; a withdrawn home looks the same). – : before the status history started. Days to taken: first seen to taken, for listings new since the first full sync (count in brackets); only as precise as how often statuses are checked."));
+          ? [p.available, p.under_option, p.rented_or_sold, p.unknown, `${p.taken} (${p.taken_gone})`, days(p), p.months_of_supply ? p.months_of_supply.toFixed(1) : "–"].map((v) => h("td", { class: "num" }, v))
+          : [0, 1, 2, 3, 4, 5, 6].map(() => h("td", { class: "num muted" }, "–")))))),
+    h("p", { class: "muted" }, "Available, under option, rented/sold and unknown: listings on the market on the period's last day, by last known status (unknown: never checked, or the check failed or showed an unrecognised status). Taken: seen available, then under option, rented or sold in the period, or gone from the listings after last seen available (gone; a withdrawn home looks the same). – : before the status history started. Days to taken: first seen to taken, for listings new since the first full sync (count in brackets); only as precise as how often statuses are checked. Months of supply: available at the period's end over taken per month; lower is a tighter market."));
 }
 
 // statsChart draws one metric per period as a line (2px over a light area)
@@ -426,9 +493,9 @@ function statsChart(periods, metric, fmt, name, kind) {
     return el;
   };
   const bars = kind === "bar";
-  const median = metric.startsWith("median");
-  const statusMetric = ["available", "under_option", "taken", "median_days_to_taken"].includes(metric);
-  const values = periods.map((p) => ((statusMetric && !p.status_tracked) || (median && !(p[metric] > 0)) ? null : p[metric] || 0));
+  const gaps = metric.startsWith("median") || GAP_METRICS.includes(metric);
+  const statusMetric = STATUS_METRICS.includes(metric);
+  const values = periods.map((p) => ((statusMetric && !p.status_tracked) || (gaps && !(p[metric] > 0)) ? null : p[metric] || 0));
   const top = niceMax(Math.max(1, ...values.filter((v) => v !== null)));
   const ticks = [0, 1, 2, 3, 4].map((k) => (top * k) / 4);
   const W = 900, H = 240;
@@ -498,7 +565,7 @@ function statsChart(periods, metric, fmt, name, kind) {
     barEls.forEach((el, k) => el.classList.toggle("active", k === current));
     const p = periods[current];
     tip.replaceChildren(h("strong", {}, p.period),
-      h("span", {}, name + ": " + (values[current] !== null ? fmt(values[current]) : statusMetric && !p.status_tracked ? "before the status history" : metric === "median_days_to_taken" ? "nothing taken" : "no priced new listings")),
+      h("span", {}, name + ": " + (values[current] !== null ? fmt(values[current]) : statusMetric && !p.status_tracked ? "before the status history" : GAP_TEXT[metric] || "no priced new listings")),
       h("span", { class: "muted" }, `new ${p.new} · left ${p.left} · syncs ${p.sync_days}`));
     tip.hidden = false;
     const box = chart.getBoundingClientRect(), scale = box.width / W;
@@ -562,6 +629,7 @@ function statsForm(params) {
     h("div", { class: "row" },
       h("label", {}, "From", input("from", { placeholder: "2026-11" })),
       h("label", {}, "To", input("to", { placeholder: "latest" }))),
+    h("label", {}, "Split by", select("segment", [["", "Nothing"], ["price", "Price"], ["area", "Living area"], ["bedrooms", "Bedrooms"], ["energy", "Energy label"], ["postcode", "Postcode area"]])),
     h("label", {}, "Chart", select("metric", STAT_METRICS)),
     h("input", { type: "hidden", name: "chart", value: params.get("chart") || "" }),
     h("button", { class: "primary", type: "submit" }, "Show"),

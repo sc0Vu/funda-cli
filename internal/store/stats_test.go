@@ -71,3 +71,43 @@ func TestStatusHistorySince(t *testing.T) {
 		t.Fatalf("since changed: %q then %q", first, again)
 	}
 }
+
+// StatRows carries the details the segments and rental costs need, and the
+// listing's price drops (a raise or junk key is skipped).
+func TestStatRowsDetailsAndDrops(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "d.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ref := model.ListingRef{Source: "funda", ID: "1", URL: "https://example.test/1", City: "utrecht", TransactionType: "rent"}
+	if err := s.UpsertRefs(ctx, []model.ListingRef{ref}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertListing(ctx, model.Listing{Source: "funda", ID: "1", Address: "Oudegracht 1", Price: 1500, LivingArea: 50, Bedrooms: 2, EnergyLabel: "A++"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertRentalDetails(ctx, model.RentalDetails{Source: "funda", ListingID: "1", ServiceCost: 80, Deposit: 3000, RequiredIncome: 54000}); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"1600.00-to-1500.00", "1500.00-to-1550.00", "junk"} {
+		if err := s.SavePriceDrop(ctx, "funda", "1", k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := s.StatRows(ctx, "funda", "rent", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows: %+v", rows)
+	}
+	r := rows[0]
+	if r.Bedrooms != 2 || r.EnergyLabel != "A++" || r.ServiceCost != 80 || r.Deposit != 3000 || r.RequiredIncome != 54000 {
+		t.Fatalf("details: %+v", r)
+	}
+	if len(r.Drops) != 1 || r.Drops[0].From != 1600 || r.Drops[0].To != 1500 || r.Drops[0].RecordedAt == "" {
+		t.Fatalf("drops: %+v", r.Drops)
+	}
+}

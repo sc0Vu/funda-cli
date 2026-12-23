@@ -24,12 +24,21 @@ type StatRow struct {
 	PostalCode string
 	Price      float64
 	LivingArea float64
+	Bedrooms   int
+	// EnergyLabel as stored ("A++", "B", "A2"; "" when unknown).
+	EnergyLabel string
+	// Rental costs from rental_details; zero when unknown.
+	ServiceCost    float64
+	Deposit        float64
+	RequiredIncome float64
 	// Parsed is false for fetched details with neither an address nor a
 	// living area: a page that was not the listing (an overview page an
 	// MVGM redirect led to), whose price is not the listing's.
 	Parsed bool
 	// Events is the listing's recorded status history, oldest first.
 	Events []StatusEvent
+	// Drops are the listing's recorded price drops, oldest first.
+	Drops []PriceDrop
 }
 
 // StatRows returns every listing reference of source ("" or "all" for all)
@@ -38,10 +47,12 @@ type StatRow struct {
 func (s *Store) StatRows(ctx context.Context, source, category string, cities []string) ([]StatRow, error) {
 	query := `SELECT r.source,r.id,COALESCE(r.transaction_type,''),LOWER(COALESCE(r.city,'')),r.first_seen_at,r.last_seen_at,
  COALESCE(lc.removed_at,''),COALESCE(l.postal_code,''),COALESCE(l.price,0),COALESCE(l.living_area,0),
- (COALESCE(l.address,'')!='' OR COALESCE(l.living_area,0)>0)
+ (COALESCE(l.address,'')!='' OR COALESCE(l.living_area,0)>0),COALESCE(l.bedrooms,0),COALESCE(l.energy_label,''),
+ COALESCE(rd.service_cost,0),COALESCE(rd.deposit,0),COALESCE(rd.required_income,0)
  FROM listing_refs r
  LEFT JOIN listings l ON l.source=r.source AND l.id=r.id
  LEFT JOIN listing_lifecycle lc ON lc.source=r.source AND lc.listing_id=r.id
+ LEFT JOIN rental_details rd ON rd.source=r.source AND rd.listing_id=r.id
  WHERE `
 	where := "1=1"
 	var args []any
@@ -63,6 +74,10 @@ func (s *Store) StatRows(ctx context.Context, source, category string, cities []
 	if err != nil {
 		return nil, err
 	}
+	drops, err := s.priceDrops(ctx, where, args)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.db.QueryContext(ctx, query+where, args...)
 	if err != nil {
 		return nil, err
@@ -71,10 +86,12 @@ func (s *Store) StatRows(ctx context.Context, source, category string, cities []
 	var out []StatRow
 	for rows.Next() {
 		var r StatRow
-		if err := rows.Scan(&r.Source, &r.ID, &r.Category, &r.City, &r.FirstSeen, &r.LastSeen, &r.RemovedAt, &r.PostalCode, &r.Price, &r.LivingArea, &r.Parsed); err != nil {
+		if err := rows.Scan(&r.Source, &r.ID, &r.Category, &r.City, &r.FirstSeen, &r.LastSeen, &r.RemovedAt, &r.PostalCode, &r.Price, &r.LivingArea, &r.Parsed,
+			&r.Bedrooms, &r.EnergyLabel, &r.ServiceCost, &r.Deposit, &r.RequiredIncome); err != nil {
 			return nil, err
 		}
 		r.Events = events[[2]string{r.Source, r.ID}]
+		r.Drops = drops[[2]string{r.Source, r.ID}]
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -155,6 +172,30 @@ func (s *Store) statusEvents(ctx context.Context, where string, args []any) (map
 			return nil, err
 		}
 		out[[2]string{src, id}] = append(out[[2]string{src, id}], e)
+	}
+	return out, rows.Err()
+}
+
+// priceDrops returns the recorded price drops of the listings matching the
+// StatRows filters, keyed by source and ID, oldest first.
+func (s *Store) priceDrops(ctx context.Context, where string, args []any) (map[[2]string][]PriceDrop, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT d.source,d.listing_id,d.event_key,d.created_at FROM price_drop_events d
+ JOIN listing_refs r ON r.source=d.source AND r.id=d.listing_id WHERE `+where+` ORDER BY d.created_at, d.rowid`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[[2]string][]PriceDrop{}
+	for rows.Next() {
+		var src, id, key, at string
+		if err := rows.Scan(&src, &id, &key, &at); err != nil {
+			return nil, err
+		}
+		from, to, ok := ParsePriceDrop(key)
+		if !ok || from <= 0 || to >= from {
+			continue
+		}
+		out[[2]string{src, id}] = append(out[[2]string{src, id}], PriceDrop{From: from, To: to, RecordedAt: at})
 	}
 	return out, rows.Err()
 }

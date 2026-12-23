@@ -128,16 +128,28 @@ whose flood data cannot be fetched is kept.
 funda stats --category rent --city utrecht --by day          # last 30 days
 funda stats --category buy --city amstelveen,diemen --by month --json
 funda stats --category rent --postcode 35,1181-1189 --by year --from 2026
+funda stats --category buy --city utrecht --by month --segment price
 ```
 
 Flags: `--source`, `--category rent|buy|newbuild|all`, `--city A,B`,
 `--postcode AREAS`, `--by day|month|year`, `--from`/`--to` (`2026`,
-`2026-11` or `2026-11-01`), `--json`. JSON: `{"by","from","to","data_from",
+`2026-11` or `2026-11-01`), `--segment price|area|bedrooms|energy|postcode`
+(`price` needs a category), `--json`. JSON: `{"by","from","to","data_from",
 "data_to","listings","periods":[{"period","on_market","new","left",
 "sync_days","priced","median_price","median_price_per_m2","available",
 "status_tracked","under_option","rented_or_sold","unknown","taken",
 "taken_gone","taken_timed",
-"median_days_to_taken","avg_days_to_taken"}],"status_known","status_since"}`.
+"median_days_to_taken","avg_days_to_taken","months_of_supply",
+"left_taken","left_available","left_unchecked","reopened","relisted",
+"price_cuts","median_price_cut_pct","cut_timed","median_days_to_cut",
+"median_price_listed","median_service_cost","median_deposit",
+"median_required_income"}],"status_known","status_since","segment_by",
+"segments":[{"segment","listings","median_price","taken","taken_timed",
+"median_days_to_taken","avg_days_to_taken","price_cut",
+"median_price_cut_pct"}]}`. Price cuts exist only for listings the monitor
+refreshes; drops of 50% or more are ignored as parse errors.
+`months_of_supply` is available listings over taken per month (lower is
+tighter). `median_price_listed` uses each listing's latest price.
 Periods with `status_tracked` false predate the status history (no status
 counts). Taken includes `taken_gone`: last seen available, then gone. Status
 columns (listings on the market at period end by last known status) and

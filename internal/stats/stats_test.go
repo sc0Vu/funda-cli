@@ -2,6 +2,7 @@ package stats
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -211,5 +212,126 @@ func TestComputeGoneSinceAndParsed(t *testing.T) {
 	}
 	if rep.StatusSince != "2026-12-03" {
 		t.Fatalf("status since = %q", rep.StatusSince)
+	}
+}
+
+// Price cuts, how long the asking price held, listed prices, rental costs,
+// how listings left, and listings back on the market.
+func TestComputeMarketColumns(t *testing.T) {
+	rows := []store.StatRow{
+		row("2026-12-01", "2026-12-06"), // baseline
+		row("2026-12-01", "2026-12-06"),
+		row("2026-12-02", "2026-12-06"), // new, cut 12-04 by 10%, then 5% 12-05
+		row("2026-12-02", "2026-12-03"), // new, under option 12-03, then gone
+		row("2026-12-02", "2026-12-04"), // new, available, then gone
+		row("2026-12-02", "2026-12-04"), // new, never checked, gone
+		row("2026-12-02", "2026-12-06"), // new, under option, available again 12-05
+		row("2026-12-02", "2026-12-06"), // new, removed 12-03, available again 12-05
+	}
+	rows[2].Price, rows[2].ServiceCost, rows[2].Deposit, rows[2].RequiredIncome = 1800, 100, 3600, 64800
+	rows[2].Drops = []store.PriceDrop{{From: 2000, To: 1800, RecordedAt: "2026-12-04 08:00:00"}, {From: 1800, To: 1710, RecordedAt: "2026-12-05 08:00:00"},
+		{From: 1710, To: 500, RecordedAt: "2026-12-05 09:00:00"}} // a parse error, not a cut
+	rows[5].Drops = []store.PriceDrop{{From: 1700, To: 1600, RecordedAt: "2026-12-04 08:00:00"}}
+	rows[5].Parsed = false // its page was not the listing
+	rows[3].Events = []store.StatusEvent{ev("active", "2026-12-02"), ev("under_option", "2026-12-03")}
+	rows[4].Events = []store.StatusEvent{ev("active", "2026-12-03")}
+	rows[6].Events = []store.StatusEvent{ev("under_option", "2026-12-03"), ev("active", "2026-12-05")}
+	rows[7].Events = []store.StatusEvent{ev("active", "2026-12-02"), ev("removed", "2026-12-03"), ev("active", "2026-12-05")}
+	rep, err := Compute(rows, Filter{By: "day", From: date("2026-12-01")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ""
+	for _, p := range rep.Periods {
+		got += fmt.Sprintf("%s left %d=%d/%d/%d back %d/%d cuts %d %.1f%% timed %d %.0f listed %.0f rent %.0f/%.0f/%.0f\n", p.Period,
+			p.Left, p.LeftTaken, p.LeftAvailable, p.LeftUnchecked, p.Reopened, p.Relisted,
+			p.PriceCuts, p.MedianPriceCutPct, p.CutTimed, p.MedianDaysToCut, p.MedianPriceListed,
+			p.MedianServiceCost, p.MedianDeposit, p.MedianRequiredIncome)
+	}
+	want := `2026-12-01 left 0=0/0/0 back 0/0 cuts 0 0.0% timed 0 0 listed 0 rent 0/0/0
+2026-12-02 left 0=0/0/0 back 0/0 cuts 0 0.0% timed 0 0 listed 1800 rent 100/3600/64800
+2026-12-03 left 1=1/0/0 back 0/0 cuts 0 0.0% timed 0 0 listed 1800 rent 0/0/0
+2026-12-04 left 2=0/1/1 back 0/0 cuts 1 10.0% timed 1 2 listed 1800 rent 0/0/0
+2026-12-05 left 0=0/0/0 back 1/1 cuts 1 5.0% timed 0 0 listed 1800 rent 0/0/0
+2026-12-06 left 0=0/0/0 back 0/0 cuts 0 0.0% timed 0 0 listed 1800 rent 0/0/0
+`
+	if got != want {
+		t.Fatalf("periods:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// Months of supply: available listings at the end over the monthly rate
+// of taken ones.
+func TestComputeMonthsOfSupply(t *testing.T) {
+	var rows []store.StatRow
+	for i := 0; i < 10; i++ {
+		r := row("2026-11-01", "2026-12-31")
+		r.Events = []store.StatusEvent{ev("active", "2026-11-01")}
+		if i < 2 {
+			r.Events = append(r.Events, ev("under_option", "2026-12-10"))
+		}
+		rows = append(rows, r)
+	}
+	rep, err := Compute(rows, Filter{By: "month", From: date("2026-12-01")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := rep.Periods[0]
+	// 8 available, 2 taken in 31 days: 8 / (2/31*30.44) = 4.07 months.
+	if p.Taken != 2 || p.Available != 8 || p.MonthsOfSupply != 4.1 {
+		t.Fatalf("december: taken %d available %d months %.2f", p.Taken, p.Available, p.MonthsOfSupply)
+	}
+}
+
+func TestComputeSegments(t *testing.T) {
+	rows := []store.StatRow{row("2026-12-01", "2026-12-06")} // baseline, no details
+	rows[0].Parsed = false
+	add := func(price, area float64, beds int, energy, pc string, taken bool) {
+		r := row("2026-12-02", "2026-12-06")
+		r.Price, r.LivingArea, r.Bedrooms, r.EnergyLabel, r.PostalCode = price, area, beds, energy, pc
+		r.Events = []store.StatusEvent{ev("active", "2026-12-02")}
+		if taken {
+			r.Events = append(r.Events, ev("under_option", "2026-12-05"))
+		}
+		rows = append(rows, r)
+	}
+	add(900, 35, 1, "A+++", "3511AB", true)
+	add(1200, 55, 2, "C", "3511CD", false)
+	add(1300, 65, 2, "A2", "3512EF", true)
+	add(2600, 120, 5, "", "3512GH", false)
+	rows[2].Drops = []store.PriceDrop{{From: 1300, To: 1200, RecordedAt: "2026-12-04 08:00:00"}}
+	segs := func(by string) string {
+		rep, err := Compute(rows, Filter{By: "month", Category: "rent", Segment: by})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.SegmentBy != by {
+			t.Fatalf("segment_by %q", rep.SegmentBy)
+		}
+		var out []string
+		for _, s := range rep.Segments {
+			out = append(out, fmt.Sprintf("%s:%d/%d/%.0f/%d", s.Segment, s.Listings, s.Taken, s.MedianDaysToTaken, s.PriceCut))
+		}
+		return strings.Join(out, " ")
+	}
+	for by, want := range map[string]string{
+		"price":    "< €1,000:1/1/3/0 €1,000–1,500:2/1/3/1 ≥ €2,500:1/0/0/0 unknown:1/0/0/0",
+		"area":     "< 40 m²:1/1/3/0 40–60 m²:1/0/0/1 60–80 m²:1/1/3/0 100–150 m²:1/0/0/0 unknown:1/0/0/0",
+		"bedrooms": "1:1/1/3/0 2:2/1/3/1 5+:1/0/0/0 unknown:1/0/0/0",
+		"energy":   "A:2/2/3/0 C:1/0/0/1 unknown:2/0/0/0",
+		"postcode": "3511:2/1/3/1 3512:2/1/3/0 unknown:1/0/0/0",
+	} {
+		if got := segs(by); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", by, got, want)
+		}
+	}
+	if _, err := ParseSegment("price", "all"); err == nil {
+		t.Error("price segment without a category accepted")
+	}
+	if _, err := ParseSegment("colour", "rent"); err == nil {
+		t.Error("unknown segment accepted")
+	}
+	if s, err := ParseSegment("", "all"); s != "" || err != nil {
+		t.Errorf("no segment: %q %v", s, err)
 	}
 }

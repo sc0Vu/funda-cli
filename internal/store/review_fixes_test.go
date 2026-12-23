@@ -32,7 +32,7 @@ func addRef(t *testing.T, s *Store, id string) {
 func addListing(t *testing.T, s *Store, id string, fetched time.Time) {
 	t.Helper()
 	addRef(t, s, id)
-	l := model.Listing{Source: "funda", ID: id, URL: "https://example.org/" + id, City: "Utrecht", TransactionType: "rent", Price: 1000, FetchedAt: fetched.UTC().Format(time.RFC3339)}
+	l := model.Listing{Source: "funda", ID: id, URL: "https://example.org/" + id, City: "Utrecht", TransactionType: "rent", Address: "Street " + id, Price: 1000, FetchedAt: fetched.UTC().Format(time.RFC3339)}
 	if err := s.UpsertListing(context.Background(), l); err != nil {
 		t.Fatal(err)
 	}

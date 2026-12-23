@@ -165,3 +165,58 @@ func TestSearchHidesRemoved(t *testing.T) {
 		t.Errorf("after reopen: %q", g)
 	}
 }
+
+// Drops recorded from a page that was not the listing (no address, no
+// living area: an MVGM redirect read as "€500"), and drops of half the
+// price or more, are parse errors: neither listed nor alerted.
+func TestPriceDropsSkipParseErrors(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "junk.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	for _, id := range []string{"junk", "big", "ok"} {
+		if err := s.UpsertRefs(ctx, []model.ListingRef{{Source: "mvgm", ID: id, URL: "https://example.org/" + id, City: "utrecht", TransactionType: "rent", FirstSeenAt: now, LastSeenAt: now}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.UpsertListing(ctx, model.Listing{Source: "mvgm", ID: "junk", Price: 500}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"big", "ok"} {
+		if err := s.UpsertListing(ctx, model.Listing{Source: "mvgm", ID: id, Address: "Street 1", Price: 900}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, key := range map[string]string{"junk": "932.00-to-500.00", "big": "2000.00-to-900.00", "ok": "1000.00-to-900.00"} {
+		if err := s.SavePriceDrop(ctx, "mvgm", id, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, want := range map[string]int{"junk": 0, "big": 0, "ok": 1} {
+		drops, err := s.PriceDrops(ctx, "mvgm", id)
+		if err != nil || len(drops) != want {
+			t.Errorf("%s: drops %+v err %v, want %d", id, drops, err, want)
+		}
+	}
+	if k, _ := s.LatestPriceDrop(ctx, "mvgm", "junk", 500); k != "" {
+		t.Errorf("junk drop alerted: %q", k)
+	}
+	if k, _ := s.LatestPriceDrop(ctx, "mvgm", "big", 900); k != "" {
+		t.Errorf("implausible drop alerted: %q", k)
+	}
+	if k, _ := s.LatestPriceDrop(ctx, "mvgm", "ok", 900); k != "1000.00-to-900.00" {
+		t.Errorf("real drop: %q", k)
+	}
+	rows, err := s.StatRows(ctx, "mvgm", "rent", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if n := len(r.Drops); (r.ID == "ok") != (n == 1) || n > 1 {
+			t.Errorf("stat row %s: drops %+v", r.ID, r.Drops)
+		}
+	}
+}

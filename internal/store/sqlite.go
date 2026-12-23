@@ -1105,18 +1105,37 @@ func (s *Store) CurrentPriceEvent(ctx context.Context, source, id string, price 
 // describes the listing).
 func (s *Store) LatestPriceDrop(ctx context.Context, source, id string, currentPrice float64) (string, error) {
 	var key string
-	err := s.db.QueryRowContext(ctx, `SELECT event_key FROM price_drop_events WHERE source=? AND listing_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1`, source, id).Scan(&key)
+	err := s.db.QueryRowContext(ctx, `SELECT d.event_key FROM price_drop_events d
+ LEFT JOIN listings l ON l.source=d.source AND l.id=d.listing_id
+ WHERE d.source=? AND d.listing_id=? AND `+parsedListing+` ORDER BY d.created_at DESC, d.rowid DESC LIMIT 1`, source, id).Scan(&key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
-	if _, to, ok := ParsePriceDrop(key); !ok || to != currentPrice {
+	if from, to, ok := ParsePriceDrop(key); !ok || to != currentPrice || !PlausiblePriceDrop(from, to) {
 		return "", nil
 	}
 	return key, nil
 }
+
+// maxDropShare: a recorded drop of this share of the price or more is a
+// parse error, not a price cut.
+const maxDropShare = 0.5
+
+// PlausiblePriceDrop reports whether from -> to can be a real price cut:
+// both prices known, lower, and by less than half.
+func PlausiblePriceDrop(from, to float64) bool {
+	return from > 0 && to > 0 && to < from && (from-to)/from < maxDropShare
+}
+
+// parsedListing is an SQL condition on a listings row joined as l: false
+// when the stored details came from a page that was not the listing (no
+// address and no living area, such as the overview an MVGM redirect led
+// to, read as "€500"). Drops recorded from such a page are parse errors.
+// A listing without stored details passes.
+const parsedListing = `NOT (l.id IS NOT NULL AND COALESCE(l.address,'')='' AND COALESCE(l.living_area,0)<=0)`
 
 // ParsePriceDrop reads a price-drop key, "<from>-to-<to>" with an optional
 // "@<unix seconds>" suffix.

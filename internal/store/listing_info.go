@@ -36,9 +36,12 @@ type PriceDrop struct {
 	RecordedAt string  `json:"recorded_at"`
 }
 
-// PriceDrops lists the recorded price drops of a listing, oldest first.
+// PriceDrops lists the recorded price drops of a listing, oldest first,
+// leaving out parse errors (see PlausiblePriceDrop and parsedListing).
 func (s *Store) PriceDrops(ctx context.Context, source, id string) ([]PriceDrop, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT event_key,created_at FROM price_drop_events WHERE source=? AND listing_id=? ORDER BY created_at,event_key`, source, id)
+	rows, err := s.db.QueryContext(ctx, `SELECT d.event_key,d.created_at FROM price_drop_events d
+ LEFT JOIN listings l ON l.source=d.source AND l.id=d.listing_id
+ WHERE d.source=? AND d.listing_id=? AND `+parsedListing+` ORDER BY d.created_at,d.event_key`, source, id)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +53,7 @@ func (s *Store) PriceDrops(ctx context.Context, source, id string) ([]PriceDrop,
 			return nil, err
 		}
 		f, t, ok := ParsePriceDrop(key)
-		if !ok {
+		if !ok || !PlausiblePriceDrop(f, t) {
 			continue
 		}
 		out = append(out, PriceDrop{From: f, To: t, RecordedAt: at})

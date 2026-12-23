@@ -180,7 +180,9 @@ func (s *Store) statusEvents(ctx context.Context, where string, args []any) (map
 // StatRows filters, keyed by source and ID, oldest first.
 func (s *Store) priceDrops(ctx context.Context, where string, args []any) (map[[2]string][]PriceDrop, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT d.source,d.listing_id,d.event_key,d.created_at FROM price_drop_events d
- JOIN listing_refs r ON r.source=d.source AND r.id=d.listing_id WHERE `+where+` ORDER BY d.created_at, d.rowid`, args...)
+ JOIN listing_refs r ON r.source=d.source AND r.id=d.listing_id
+ LEFT JOIN listings l ON l.source=d.source AND l.id=d.listing_id
+ WHERE `+parsedListing+` AND `+where+` ORDER BY d.created_at, d.rowid`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +194,7 @@ func (s *Store) priceDrops(ctx context.Context, where string, args []any) (map[[
 			return nil, err
 		}
 		from, to, ok := ParsePriceDrop(key)
-		if !ok || from <= 0 || to >= from {
+		if !ok || !PlausiblePriceDrop(from, to) {
 			continue
 		}
 		out[[2]string{src, id}] = append(out[[2]string{src, id}], PriceDrop{From: from, To: to, RecordedAt: at})

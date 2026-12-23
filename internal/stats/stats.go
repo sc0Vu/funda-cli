@@ -357,12 +357,10 @@ func Compute(rows []store.StatRow, f Filter) (Report, error) {
 		// parse errors, not price cuts.
 		for _, d := range r.Drops {
 			t, err := day(d.RecordedAt)
-			if err != nil || !r.Parsed || d.From <= 0 || d.To <= 0 || d.To >= d.From {
+			if err != nil || !r.Parsed || !store.PlausiblePriceDrop(d.From, d.To) {
 				continue
 			}
-			if pct := (d.From - d.To) / d.From * 100; pct < maxCutPct {
-				it.drops = append(it.drops, drop{t, pct})
-			}
+			it.drops = append(it.drops, drop{t, (d.From - d.To) / d.From * 100})
 		}
 		if perDay[it.group] == nil {
 			perDay[it.group] = map[time.Time]int{}
@@ -705,9 +703,6 @@ func Compute(rows []store.StatRow, f Filter) (Report, error) {
 	}
 	return rep, nil
 }
-
-// maxCutPct: a recorded drop this large (in percent) is a parse error.
-const maxCutPct = 50
 
 // daysPerMonth turns a daily rate into a monthly one.
 const daysPerMonth = 30.44

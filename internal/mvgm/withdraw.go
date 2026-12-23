@@ -35,7 +35,8 @@ type Request struct {
 	Ready  bool   `json:"ready"`
 }
 
-// findJS locates the request whose card links to /object/<hash>/. The card
+// findJS locates the request whose card links to /object/<hash>/ or
+// /object/<slug>-<hash>/. The card
 // is the closest ancestor of the trash link holding that object link.
 // inDraw is set while "Drawing viewing requests closes at" (or the Dutch
 // "Loting") shows on the card.
@@ -57,10 +58,11 @@ func findJS(hash string) string {
   };
   for (const a of document.querySelectorAll('a[data-postrequest="verwijderkandidatuur"]')) {
     // Walking up until the object link appears would reach the list and
-    // match another listing's trash link: stay inside the card.
+    // match another listing's trash link: stay inside the card. The link
+    // is /object/<hash>/ or /object/<slug>-<hash>/.
     const card = cardOf(a);
     if (!card) continue;
-    if (!card.querySelector('a[href*="/object/` + hash + `"]')) continue;
+    if (![...card.querySelectorAll('a[href*="/object/"]')].some(o => o.getAttribute('href').includes('` + hash + `'))) continue;
     const text = card.innerText.replace(/\s+/g, ' ');
     return JSON.stringify({ found: true, label: (a.getAttribute('aria-label') || '').trim(), uuid: a.dataset.uuid || '',
       inDraw: /drawing viewing requests closes|loting .*sluit|sluit .*loting/i.test(text), login, ready });

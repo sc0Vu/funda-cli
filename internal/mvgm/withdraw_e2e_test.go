@@ -59,7 +59,7 @@ func TestWithdrawInChrome(t *testing.T) {
 			if c.stage != "" {
 				dot = `<span class="status-dot bg-status-` + c.stage + ` rounded-circle me-1"></span>`
 			}
-			fmt.Fprintf(&b, `<li class="list-group-item d-flex"><div class="card-body">%s<a href="/object/%s/">%s</a><p class="status-text card-text">%s</p></div>
+			fmt.Fprintf(&b, `<li class="list-group-item d-flex"><div class="card-body">%s<a href="/object/utrecht-3543eg-%s/">%s</a><p class="status-text card-text">%s</p></div>
 <div class="actions"><a href="/mijnwoning/" class="btn btn-outline-danger btn-sm" data-confirm="" data-titel="Remove" data-bericht="Remove your interest in '%s' permanently?" data-uuid="%s" data-postrequest="verwijderkandidatuur" aria-label="Remove your interest in %s">x</a></div></li>`,
 				dot, c.hash, c.address, c.status, c.address, c.uuid, c.address)
 		}

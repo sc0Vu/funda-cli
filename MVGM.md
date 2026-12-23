@@ -141,9 +141,12 @@ longer get a viewing:
   opening a form), except for the listing being applied to.
 
 It never removes requests still in a draw or later stages (invitation,
-viewing, offer, contract). If 5 requests
+viewing, offer, contract). It also leaves alone a card it cannot read: one
+with neither a status nor the "no more viewings possible" text, or
+one without a listing link. If 5 requests
 are still open after that, it stops. It also stops if the listing
-already has a request. `--dry-run` goes up to the declaration step
+already has a request, and before "Send form" if the declaration step
+has no checkbox for this listing. `--dry-run` goes up to the declaration step
 without sending and removes nothing.
 
 A listing can run out of viewings. MVGM still accepts the form, but only

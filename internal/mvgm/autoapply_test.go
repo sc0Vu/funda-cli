@@ -58,6 +58,7 @@ type fakeSite struct {
 	popular  string // the object page's "many viewing requests" text
 	sent     bool
 	ticked   bool
+	noBox    bool // the declaration lacks the listing's checkbox
 	modal    bool
 	removed  []string
 }
@@ -67,7 +68,7 @@ func (f *fakeSite) withdraw(js string) (string, bool) {
 	switch {
 	case strings.Contains(js, "verwijderkandidatuur") && strings.Contains(js, "inDraw"):
 		for _, r := range f.requests {
-			if strings.Contains(js, `/object/`+r.Hash+`"]`) {
+			if r.Hash != "" && strings.Contains(js, `includes('`+r.Hash+`')`) {
 				return `{"found":true,"label":"x","uuid":"u` + r.Hash + `","inDraw":true,"login":false,"ready":true}`, true
 			}
 		}
@@ -127,6 +128,9 @@ func (f *fakeSite) run(js string) (string, error) {
 		b, _ := json.Marshal(st)
 		return string(b), nil
 	case strings.Contains(js, "#verklaring input[type=checkbox]"):
+		if f.noBox {
+			return "false", nil
+		}
 		f.ticked = strings.Contains(js, `name="obj703f09ef368b25848f13b221cebd862e"`)
 		return "true", nil
 	case strings.Contains(js, "button[type=submit]"):
@@ -208,10 +212,25 @@ func TestAutoApply(t *testing.T) {
 
 	// Other cards that cannot get a viewing are removed; invited ones stay.
 	const interestHash, fullHash, invitedHash = "11111111111111111111111111111111", "22222222222222222222222222222222", "33333333333333333333333333333333"
-	tidy := &fakeSite{requests: []Req{{Hash: interestHash, Stage: StageInterest}, {Hash: fullHash}, {Hash: invitedHash, Stage: "uitnodiging"}}}
+	tidy := &fakeSite{requests: []Req{{Hash: interestHash, Stage: StageInterest}, {Hash: fullHash, Status: "There are currently no more viewings possible."}, {Hash: invitedHash, Stage: "uitnodiging"}}}
 	res, err = AutoApply(ctx, testListing, false, time.Hour, tidy.nav, tidy.run, noLog)
 	if err != nil || !res.Sent || res.Open != 1 || strings.Join(tidy.removed, ",") != interestHash+","+fullHash {
 		t.Errorf("tidy: res=%+v err=%v removed=%v", res, err, tidy.removed)
+	}
+
+	// A card without a status dot and without the "no more viewings"
+	// text (layout changed?) stays; so does a card without a listing link.
+	const oddHash = "44444444444444444444444444444444"
+	odd := &fakeSite{requests: []Req{{Hash: oddHash, Status: "Your details have been received."}, {Stage: StageInterest, Label: "no link"}}}
+	res, err = AutoApply(ctx, testListing, false, time.Hour, odd.nav, odd.run, noLog)
+	if err != nil || !res.Sent || len(odd.removed) != 0 {
+		t.Errorf("odd cards: res=%+v err=%v removed=%v", res, err, odd.removed)
+	}
+
+	// The declaration lacks the listing's checkbox: nothing is sent.
+	nobox := &fakeSite{noBox: true}
+	if _, err := AutoApply(ctx, testListing, false, time.Hour, nobox.nav, nobox.run, noLog); err == nil || !strings.Contains(err.Error(), "checkbox") || nobox.sent {
+		t.Errorf("no checkbox: %v sent=%v", err, nobox.sent)
 	}
 
 	busy := &fakeSite{popular: "This house has many viewing requests. Increase you chance by selecting a different property."}

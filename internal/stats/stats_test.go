@@ -335,3 +335,23 @@ func TestComputeSegments(t *testing.T) {
 		t.Errorf("no segment: %q %v", s, err)
 	}
 }
+
+// Without taken listings there is no months of supply; status changes
+// before the status history are not counted as reopened or relisted.
+func TestComputeSupplyAndBackBeforeHistory(t *testing.T) {
+	rows := []store.StatRow{row("2026-12-01", "2026-12-06"), row("2026-12-01", "2026-12-06")}
+	rows[0].Events = []store.StatusEvent{ev("active", "2026-12-01")}
+	rows[1].Events = []store.StatusEvent{ev("under_option", "2026-12-01"), ev("active", "2026-12-02"),
+		ev("removed", "2026-12-04"), ev("active", "2026-12-05")}
+	rep, err := Compute(rows, Filter{By: "month", From: date("2026-12-01"), StatusSince: date("2026-12-03")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := rep.Periods[0]
+	if p.Taken != 0 || p.MonthsOfSupply != 0 {
+		t.Errorf("supply without taken: taken %d months %.1f", p.Taken, p.MonthsOfSupply)
+	}
+	if p.Reopened != 0 || p.Relisted != 1 {
+		t.Errorf("reopened %d (12-02 predates the history), relisted %d", p.Reopened, p.Relisted)
+	}
+}

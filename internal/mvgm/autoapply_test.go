@@ -162,8 +162,8 @@ func TestAutoApply(t *testing.T) {
 	if err != nil || !res.Sent || !site.ticked || res.Open != 1 {
 		t.Fatalf("send: res=%+v err=%v ticked=%v", res, err, site.ticked)
 	}
-	if !strings.Contains(site.url, "/mijnwoning/") {
-		t.Errorf("did not verify on mijnwoning: %s", site.url)
+	if !strings.Contains(site.url, "/mijnwoning/?lang=en") {
+		t.Errorf("did not verify on mijnwoning in English: %s", site.url)
 	}
 
 	dry := &fakeSite{}

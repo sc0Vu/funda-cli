@@ -140,8 +140,9 @@ longer get a viewing:
 - an interest where no request was sent ("Interest" status, from
   opening a form), except for the listing being applied to.
 
-It never removes requests still in a draw or later stages (invitation,
-viewing, offer, contract). It also leaves alone a card it cannot read: one
+It reads `/mijnwoning/` in English (`?lang=en`, which also switches the
+site to English in apply's Chrome window). It never removes requests
+still in a draw or later stages (invitation, viewing, offer, contract). It also leaves alone a card it cannot read: one
 with neither a status nor the "no more viewings possible" text, or
 one without a listing link. If 5 requests
 are still open after that, it stops. It also stops if the listing

@@ -11,6 +11,12 @@ import (
 	"time"
 )
 
+// manageURLEnglish opens /mijnwoning/ in English: ?lang=en sets the
+// session's language and redirects to the plain URL. The card texts
+// AutoApply reads ("no more viewings possible", "closes at") are then
+// English whatever language the user picked on the site.
+const manageURLEnglish = ManageURL + "?lang=en"
+
 // MaxOpen is how many open viewing requests ikwilhuren.nu accepts.
 const MaxOpen = 5
 
@@ -34,6 +40,8 @@ type Req struct {
 }
 
 // fullRE matches MVGM's card text for a listing without viewings left.
+// AutoApply reads the page in English (manageURLEnglish); the Dutch
+// alternative is a fallback and unverified.
 var fullRE = regexp.MustCompile(`(?i)no more viewings possible|geen bezichtigingen meer mogelijk`)
 
 // Full reports a card without a stage whose status says MVGM registered
@@ -378,7 +386,7 @@ func AutoApply(ctx context.Context, listing string, dryRun bool, grace time.Dura
 	if msg != "" {
 		return res, PopularError{msg}
 	}
-	if err := nav(ManageURL); err != nil {
+	if err := nav(manageURLEnglish); err != nil {
 		return res, err
 	}
 	reqs, err := Requests(ctx, run, time.Now())
@@ -452,7 +460,7 @@ func AutoApply(ctx context.Context, listing string, dryRun bool, grace time.Dura
 	if dryRun {
 		return res, nil
 	}
-	if err := nav(ManageURL); err != nil {
+	if err := nav(manageURLEnglish); err != nil {
 		return res, err
 	}
 	reqs, err = Requests(ctx, run, time.Now())

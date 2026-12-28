@@ -575,7 +575,8 @@ Each log line carries a `component` field naming its area.
 Docker, set `FUNDA_LOG_LEVEL` / `FUNDA_LOG_FORMAT` in `.env`.
 
 Each alert shows the event (new match, back on the market, price drop with
-old and new price), rent or sale, address, postcode and city, price
+old and new price; a drop of half the price or more, or one read from a
+page that was not the listing, is a parse error and does not alert), rent or sale, address, postcode and city, price
 (`/month` for rent), size, bedrooms, energy label, and the required gross
 income when the source states one (MVGM, Vesteda), the flood outlook
 for watches with `show_flood` or `max_flood_depth`, and the neighbourhood

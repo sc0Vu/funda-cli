@@ -1174,10 +1174,17 @@ func (s *Store) CurrentPriceEvent(ctx context.Context, source, id string, price 
 	if _, err = s.db.ExecContext(ctx, `UPDATE listing_lifecycle SET last_active_price=? WHERE source=? AND listing_id=?`, price, source, id); err != nil {
 		return "", err
 	}
-	if previous.Valid && price < previous.Float64 {
-		return fmt.Sprintf("%.2f-to-%.2f@%d", previous.Float64, price, time.Now().Unix()), nil
+	if !previous.Valid || !PlausiblePriceDrop(previous.Float64, price) {
+		return "", nil
 	}
-	return "", nil
+	// Same checks as LatestPriceDrop: a cut of half or more, or one read
+	// from a page that was not the listing, is a parse error.
+	var parsed bool
+	err = s.db.QueryRowContext(ctx, `SELECT `+parsedListing+` FROM (SELECT 1) LEFT JOIN listings l ON l.source=? AND l.id=?`, source, id).Scan(&parsed)
+	if err != nil || !parsed {
+		return "", err
+	}
+	return fmt.Sprintf("%.2f-to-%.2f@%d", previous.Float64, price, time.Now().Unix()), nil
 }
 
 // LatestPriceDrop returns the newest recorded price drop of a listing, or

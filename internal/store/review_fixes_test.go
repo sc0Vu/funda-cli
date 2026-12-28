@@ -316,3 +316,38 @@ func TestRefreshCandidatesLimitOne(t *testing.T) {
 		t.Fatalf("limit 1: %v", refs)
 	}
 }
+
+// The immediate price-drop event applies the replay's checks: a cut of
+// half or more, or one read from a page that was not the listing, is no
+// event.
+func TestCurrentPriceEventRejectsParseErrors(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	iv := func(string) time.Duration { return time.Hour }
+	addListing(t, s, "p", time.Now())
+	if err := s.RecordFetchSuccess(ctx, "funda", "p", "available", iv); err != nil {
+		t.Fatal(err)
+	}
+	for _, price := range []float64{10000, 1000} {
+		if k, err := s.CurrentPriceEvent(ctx, "funda", "p", price); err != nil || k != "" {
+			t.Fatalf("price %v: event %q %v", price, k, err)
+		}
+	}
+	// Not the listing: no address, no living area.
+	addRef(t, s, "q")
+	l := model.Listing{Source: "funda", ID: "q", URL: "https://example.org/q", City: "Utrecht", TransactionType: "rent", Price: 1000, FetchedAt: time.Now().UTC().Format(time.RFC3339)}
+	if err := s.UpsertListing(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordFetchSuccess(ctx, "funda", "q", "available", iv); err != nil {
+		t.Fatal(err)
+	}
+	for _, price := range []float64{1000, 900} {
+		if k, err := s.CurrentPriceEvent(ctx, "funda", "q", price); err != nil || k != "" {
+			t.Fatalf("unparsed page, price %v: event %q %v", price, k, err)
+		}
+	}
+	if k, err := s.CurrentPriceEvent(ctx, "funda", "p", 900); err != nil || k == "" {
+		t.Fatalf("a real cut after a rejected one: %q %v", k, err)
+	}
+}

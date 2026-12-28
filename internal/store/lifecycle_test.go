@@ -52,6 +52,64 @@ func TestLifecycleRemovalAndReopen(t *testing.T) {
 		t.Fatalf("duplicate generation: %d", gen)
 	}
 }
+
+// A reopening is judged against the last confirmed status: an unreadable
+// status or one 404 in between does not hide it, and a transient 404 on
+// an active listing is no reopening.
+func TestLifecycleReopenThroughUnconfirmed(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	var refs []model.ListingRef
+	for _, id := range []string{"a", "b", "c"} {
+		refs = append(refs, model.ListingRef{Source: "funda", ID: id, URL: "https://example.org/" + id, City: "Utrecht", TransactionType: "rent", FirstSeenAt: now, LastSeenAt: now})
+	}
+	if err := s.UpsertRefs(ctx, refs); err != nil {
+		t.Fatal(err)
+	}
+	interval := func(string) time.Duration { return time.Hour }
+	step := func(id string, status string, code int) {
+		t.Helper()
+		var err error
+		if code == 0 {
+			err = s.RecordFetchSuccess(ctx, "funda", id, status, interval)
+		} else {
+			err = s.RecordFetchFailure(ctx, "funda", id, code, time.Minute)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(id string, wantGen int) {
+		t.Helper()
+		gen, active, err := s.ActiveGeneration(ctx, "funda", id)
+		if err != nil || !active || gen != wantGen {
+			t.Errorf("%s: generation %d active %v (%v), want %d active", id, gen, active, err, wantGen)
+		}
+	}
+	// active -> unavailable -> unknown -> active
+	step("a", "available", 0)
+	step("a", "verhuurd", 0)
+	step("a", "???", 0)
+	step("a", "available", 0)
+	want("a", 1)
+	// active -> unavailable -> suspected_removed (one 404) -> active
+	step("b", "available", 0)
+	step("b", "verhuurd", 0)
+	step("b", "", 404)
+	step("b", "available", 0)
+	want("b", 1)
+	// active -> suspected_removed -> active: no reopening
+	step("c", "available", 0)
+	step("c", "", 404)
+	step("c", "available", 0)
+	want("c", 0)
+}
+
 func TestClassifyAvailability(t *testing.T) {
 	for _, tc := range []struct{ raw, want string }{{"te huur", "active"}, {"verhuurd", "unavailable"}, {"rented_subject_to_conditions", "under_option"}, {"", "unknown"}} {
 		if got := classifyAvailability(tc.raw); got != tc.want {

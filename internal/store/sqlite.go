@@ -182,6 +182,11 @@ func (s *Store) initLifecycle() error {
 	}
 	for _, migration := range []struct{ table, col, def string }{
 		{"listing_lifecycle", "last_active_price", "REAL"},
+		// Last status a fetch confirmed (never unknown or
+		// suspected_removed): a reopening is judged against it, so an
+		// unreadable page or one 404 between "rented" and "available"
+		// does not hide it. NULL on old rows: availability_status counts.
+		{"listing_lifecycle", "confirmed_status", "TEXT"},
 		{"notification_events", "event_type", "TEXT NOT NULL DEFAULT 'new_match'"},
 		{"notification_events", "next_attempt_at", "TEXT"},
 	} {
@@ -817,7 +822,7 @@ func (s *Store) RecordFetchFailure(ctx context.Context, source, id string, code 
 	if status == "removed" {
 		removed = now.Format(time.RFC3339)
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE listing_lifecycle SET availability_status=?,last_http_status=?,last_checked_at=?,next_check_at=?,removed_at=CASE WHEN ?='removed' THEN COALESCE(removed_at,?) ELSE removed_at END,consecutive_not_found=? WHERE source=? AND listing_id=?`, status, code, now.Format(time.RFC3339), now.Add(retry).Format(time.RFC3339), status, removed, misses, source, id)
+	_, err = tx.ExecContext(ctx, `UPDATE listing_lifecycle SET availability_status=?,last_http_status=?,last_checked_at=?,next_check_at=?,removed_at=CASE WHEN ?='removed' THEN COALESCE(removed_at,?) ELSE removed_at END,consecutive_not_found=?,confirmed_status=CASE WHEN ?='removed' THEN 'removed' ELSE confirmed_status END WHERE source=? AND listing_id=?`, status, code, now.Format(time.RFC3339), now.Add(retry).Format(time.RFC3339), status, removed, misses, status, source, id)
 	if err != nil {
 		return err
 	}
@@ -855,19 +860,24 @@ func (s *Store) RecordFetchSuccess(ctx context.Context, source, id, rawStatus st
 	if err != nil {
 		return err
 	}
-	var old string
+	// confirmed is the last status a fetch confirmed; an unknown status
+	// (a page whose status could not be read) leaves it as it was.
+	var confirmed string
 	var gen int
-	if err = tx.QueryRowContext(ctx, `SELECT availability_status,generation FROM listing_lifecycle WHERE source=? AND listing_id=?`, source, id).Scan(&old, &gen); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(confirmed_status,availability_status),generation FROM listing_lifecycle WHERE source=? AND listing_id=?`, source, id).Scan(&confirmed, &gen); err != nil {
 		return err
 	}
-	if status == "active" && (old == "removed" || old == "unavailable" || old == "under_option") {
+	if status == "active" && (confirmed == "removed" || confirmed == "unavailable" || confirmed == "under_option") {
 		gen++
+	}
+	if status != "unknown" {
+		confirmed = status
 	}
 	delay := interval(status)
 	if delay <= 0 {
 		delay = time.Hour
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE listing_lifecycle SET availability_status=?,last_http_status=200,last_checked_at=?,next_check_at=?,removed_at=NULL,consecutive_not_found=0,generation=? WHERE source=? AND listing_id=?`, status, now.Format(time.RFC3339), now.Add(delay).Format(time.RFC3339), gen, source, id)
+	_, err = tx.ExecContext(ctx, `UPDATE listing_lifecycle SET availability_status=?,last_http_status=200,last_checked_at=?,next_check_at=?,removed_at=NULL,consecutive_not_found=0,generation=?,confirmed_status=? WHERE source=? AND listing_id=?`, status, now.Format(time.RFC3339), now.Add(delay).Format(time.RFC3339), gen, confirmed, source, id)
 	if err != nil {
 		return err
 	}

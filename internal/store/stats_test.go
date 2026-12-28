@@ -111,3 +111,30 @@ func TestStatRowsDetailsAndDrops(t *testing.T) {
 		t.Fatalf("drops: %+v", r.Drops)
 	}
 }
+
+func TestAreaCache(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, ok, err := s.Area(ctx, "pc:3511AB"); err != nil || ok {
+		t.Fatalf("empty cache: ok=%v err=%v", ok, err)
+	}
+	in := model.AreaInfo{Key: "pc:3511AB", Found: true, Safety: 3, BuurtCode: "BU0001", Crimes: 12, CheckedAt: "2026-12-28T00:00:00Z"}
+	if err := s.SaveArea(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	in.Safety = 4 // replaced, not duplicated
+	if err := s.SaveArea(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := s.Area(ctx, "pc:3511AB")
+	if err != nil || !ok || got.Safety != 4 || got.BuurtCode != "BU0001" || got.Crimes != 12 || got.Key != "pc:3511AB" {
+		t.Fatalf("got %+v ok=%v err=%v", got, ok, err)
+	}
+	if err := s.SaveArea(ctx, model.AreaInfo{}); err == nil {
+		t.Error("saved without key")
+	}
+}

@@ -68,6 +68,8 @@ func (a App) Run(ctx context.Context, args []string) error {
 		return runFetch(ctx, s, args[1:])
 	case "flood":
 		return runFlood(ctx, s, args[1:])
+	case "area":
+		return runArea(ctx, s, args[1:])
 	case "stats":
 		return runStats(ctx, s, args[1:])
 	case "apply":
@@ -418,6 +420,7 @@ func runView(ctx context.Context, s *store.Store, args []string) error {
 			HasDetails    bool                 `json:"has_details"`
 			RentalDetails *model.RentalDetails `json:"rental_details,omitempty"`
 			Flood         *model.FloodRisk     `json:"flood,omitempty"`
+			Area          *model.AreaInfo      `json:"area,omitempty"`
 		}{Listing: l, HasDetails: l.HasDetails}
 		if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
 			out.RentalDetails = &d
@@ -425,6 +428,11 @@ func runView(ctx context.Context, s *store.Store, args []string) error {
 		if key := model.FloodKey(l); key != "" {
 			if r, ok, err := s.Flood(ctx, key); err == nil && ok {
 				out.Flood = &r
+			}
+		}
+		if key := model.LocationKey(l); key != "" {
+			if a, ok, err := s.Area(ctx, key); err == nil && ok {
+				out.Area = &a
 			}
 		}
 		return writeJSON(out)
@@ -438,6 +446,11 @@ func runView(ctx context.Context, s *store.Store, args []string) error {
 	if key := model.FloodKey(l); key != "" {
 		if r, ok, err := s.Flood(ctx, key); err == nil && ok {
 			fmt.Printf("Flood: %s\n", r.Summary())
+		}
+	}
+	if key := model.LocationKey(l); key != "" {
+		if a, ok, err := s.Area(ctx, key); err == nil && ok {
+			fmt.Printf("Neighbourhood: %s\n", a.Summary())
 		}
 	}
 	{
@@ -578,6 +591,8 @@ Commands:
   funda view    [--source NAME] [--map] [--json] <listing-id>
   funda flood   [--refresh] [--json] <postcode> [house-number] | <listing-id>
   funda flood   --city utrecht [--limit 50]   flood depth from LIWO / overstroomik.nl, cached
+  funda area    [--refresh] [--json] <postcode> [house-number] | <listing-id>
+  funda area    --city utrecht [--limit 50]   safety, livability, crime and neighbourhood figures, cached
   funda stats   [--category rent|buy|newbuild|all] [--city A,B] [--postcode 35,1181-1189] [--by day|month|year] [--from 2026-11] [--to 2026-12] [--json]
   funda stats build [--city A,B] [--category rent|buy|newbuild|all] [--limit 200] [--older-than 24h] [--delay 1s] [--dry-run]
                                        listings on the market, new and gone per period

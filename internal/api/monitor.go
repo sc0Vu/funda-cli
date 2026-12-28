@@ -44,6 +44,8 @@ type WatchInfo struct {
 	MinBedrooms   int            `json:"min_bedrooms"`
 	MaxFloodDepth *float64       `json:"max_flood_depth,omitempty"`
 	ShowFlood     bool           `json:"show_flood,omitempty"`
+	MinSafety     *int           `json:"min_safety,omitempty"`
+	ShowArea      bool           `json:"show_area,omitempty"`
 	Notify        []ProviderRef  `json:"notify"`
 	Initialized   bool           `json:"initialized"`
 	Notifications map[string]int `json:"notifications"`
@@ -74,6 +76,7 @@ func (srv Server) listWatches(w http.ResponseWriter, r *http.Request) {
 			Name: wt.Name, Source: wt.Source, Category: wt.Category, Cities: wt.Cities,
 			Postcodes: append([]string{}, wt.Postcodes...), MaxPrice: wt.MaxPrice, MinArea: wt.MinArea,
 			MinBedrooms: wt.MinBedrooms, MaxFloodDepth: wt.MaxFloodDepth, ShowFlood: wt.UsesFlood(),
+			MinSafety: wt.MinSafety, ShowArea: wt.UsesArea(),
 			Notify: []ProviderRef{}, Notifications: map[string]int{},
 		}
 		for _, name := range wt.Notify {
@@ -143,6 +146,19 @@ func (srv Server) watchMatches(w http.ResponseWriter, r *http.Request) {
 						return
 					}
 					if !wt.AcceptsFlood(risk, known) {
+						continue
+					}
+				}
+			}
+			if wt.MinSafety != nil {
+				// Cache only, like flood: unknown areas pass.
+				if ak := model.LocationKey(l); ak != "" {
+					info, known, err := srv.Store.Area(ctx, ak)
+					if err != nil {
+						srv.internalError(w, r, err)
+						return
+					}
+					if !wt.AcceptsArea(info, known) {
 						continue
 					}
 				}

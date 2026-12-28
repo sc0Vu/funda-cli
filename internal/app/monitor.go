@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sc0vu/funda-cli/internal/alert"
+	"github.com/sc0vu/funda-cli/internal/area"
 	"github.com/sc0vu/funda-cli/internal/flood"
 	"github.com/sc0vu/funda-cli/internal/logging"
 	"github.com/sc0vu/funda-cli/internal/model"
@@ -257,6 +258,7 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 		return err
 	}
 	var floodClient *flood.Client
+	var areaClient *area.Client
 	for _, w := range c.Watches {
 		initialized := initializedAtStart[w.Name]
 		// Query all matching listings; use fetched_at to exclude stale records.
@@ -313,6 +315,21 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 				}
 				if !w.AcceptsFlood(risk, known) {
 					log.Debug("listing skipped by max_flood_depth", "watch", w.Name, "listing", l.Source+"/"+l.ID, "depth", risk.MaxDepth)
+					continue
+				}
+			}
+			if w.UsesArea() {
+				// Cached per postcode, so each location costs one lookup.
+				if areaClient == nil {
+					areaClient = newAreaClient(20 * time.Second)
+				}
+				info, known, err := listingArea(ctx, s, areaClient, l, false)
+				if err != nil {
+					log.Warn("area lookup failed; listing kept", "watch", w.Name, "listing", l.Source+"/"+l.ID, "err", err)
+					known = false
+				}
+				if !w.AcceptsArea(info, known) {
+					log.Debug("listing skipped by min_safety", "watch", w.Name, "listing", l.Source+"/"+l.ID, "safety", info.Safety)
 					continue
 				}
 			}
@@ -412,6 +429,11 @@ func runWatchList(args []string) error {
 			fmt.Printf("  Flood: max depth %s, shown in alerts\n", model.FormatDepth(*w.MaxFloodDepth))
 		} else if w.ShowFlood {
 			fmt.Println("  Flood: shown in alerts")
+		}
+		if w.MinSafety != nil {
+			fmt.Printf("  Neighbourhood: safety at least %d/9, shown in alerts\n", *w.MinSafety)
+		} else if w.ShowArea {
+			fmt.Println("  Neighbourhood: shown in alerts")
 		}
 		if w.AutoApply {
 			fmt.Println("  Auto-apply: on (sends viewing requests by itself)")
@@ -533,7 +555,14 @@ func notifyWatch(ctx context.Context, s *store.Store, c monitor.Config, w monito
 				floodRisk = &r
 			}
 		}
-		message := note + alert.FormatWith(w.Name, eventType, eventKey, l, details, floodRisk)
+		var areaInfo *model.AreaInfo
+		if key := model.LocationKey(l); w.UsesArea() && key != "" {
+			// The match loop filled the cache; read it, never fetch here.
+			if a, ok, err := s.Area(ctx, key); err == nil && ok {
+				areaInfo = &a
+			}
+		}
+		message := note + alert.FormatWith(w.Name, eventType, eventKey, l, details, floodRisk, areaInfo)
 		sendErr := sendNotification(ctx, c.Providers[name], message)
 		// Record the outcome even if Ctrl+C arrived during Send:
 		// a job left "sending" would be resent after 3 minutes.

@@ -139,11 +139,23 @@ type Watch struct {
 	// ShowFlood adds the flood outlook to this watch's alerts. It is on
 	// whenever MaxFloodDepth is set.
 	ShowFlood bool `json:"show_flood,omitempty"`
+	// MinSafety skips listings whose Leefbaarometer safety class (1 to 9,
+	// higher is safer; see AREA.md) is below this. Unset means no safety
+	// filter. Listings whose area data cannot be fetched, or that have no
+	// score, are kept.
+	MinSafety *int `json:"min_safety,omitempty"`
+	// ShowArea adds the area line (safety, livability, crime, neighbourhood
+	// figures) to this watch's alerts. It is on whenever MinSafety is set.
+	ShowArea bool `json:"show_area,omitempty"`
 }
 
 // UsesFlood reports whether the monitor looks up flood data for this
 // watch's matches.
 func (w Watch) UsesFlood() bool { return w.ShowFlood || w.MaxFloodDepth != nil }
+
+// UsesArea reports whether the monitor looks up area data for this
+// watch's matches.
+func (w Watch) UsesArea() bool { return w.ShowArea || w.MinSafety != nil }
 
 // StringList decodes a list whose items may be strings or numbers, so an
 // unquoted YAML postcode such as 3513 is accepted as "3513".
@@ -320,6 +332,9 @@ func Load(path string) (Config, error) {
 		}
 		if w.MaxFloodDepth != nil && *w.MaxFloodDepth < 0 {
 			return c, fmt.Errorf("watch %s: max_flood_depth must be 0 or more meters", w.Name)
+		}
+		if w.MinSafety != nil && (*w.MinSafety < 1 || *w.MinSafety > 9) {
+			return c, fmt.Errorf("watch %s: min_safety must be 1 to 9", w.Name)
 		}
 		if len(w.Postcodes) > 0 {
 			codes, err := model.ParsePostcodes(strings.Join(w.Postcodes, ","))

@@ -53,7 +53,7 @@ func TestFormatListingMessage(t *testing.T) {
 func TestFormatWithFlood(t *testing.T) {
 	l := model.Listing{Address: "Coolsingel 10", City: "rotterdam", URL: "https://example.org/x"}
 	f := &model.FloodRisk{Found: true, MaxDepth: 0.64, Depths: []float64{0, 0, 0, 0, 0.64}}
-	got := FormatWith("w", "new_match", "0", l, nil, f)
+	got := FormatWith("w", "new_match", "0", l, nil, f, nil)
 	if !strings.HasSuffix(got, "🌊 Flood: up to 0.6 m if flood defences fail (extremely low probability)\nhttps://example.org/x") {
 		t.Fatalf("message:\n%s", got)
 	}

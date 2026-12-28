@@ -730,5 +730,10 @@ alert per outage. The web UI's **Monitor** page shows the agent's last
 check-in and the waiting applications.
 The server only sends a listing; the scripts that run on the site are in
 the agent's binary. A job is leased for 10 minutes; if the agent does not
-report, it is handed out again. `--once` handles one job and exits.
+report, it is handed out again. Each claim carries a `lease` token that the
+report echoes; a report from a lease that ran out is refused (`404`), but a
+late `sent` is still recorded as applied. A listing is applied to once even
+when several `auto_apply` watches match it: its other jobs are skipped once
+it is applied, and are not handed out while one of them is leased. Upgrade
+the server and the agent together. `--once` handles one job and exits.
 

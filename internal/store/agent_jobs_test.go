@@ -34,21 +34,99 @@ func TestAgentJobQueue(t *testing.T) {
 	if _, ok, _ := s.ClaimAgentJob(ctx, time.Hour); ok {
 		t.Error("leased job claimed twice")
 	}
-	if got, err := s.AgentJobByID(ctx, job.ID); err != nil || got.Watch != "w" {
+	if got, err := s.LeasedAgentJob(ctx, job.ID, job.Lease); err != nil || got.Watch != "w" {
 		t.Errorf("by id: %+v %v", got, err)
 	}
 	// An expired lease is handed out again.
 	if _, err := s.db.Exec(`UPDATE notification_jobs SET claimed_until=? WHERE rowid=?`, ts(time.Now().Add(-time.Minute)), job.ID); err != nil {
 		t.Fatal(err)
 	}
-	if again, ok, _ := s.ClaimAgentJob(ctx, time.Hour); !ok || again.ID != job.ID {
-		t.Error("expired lease not reclaimed")
+	again, ok, _ := s.ClaimAgentJob(ctx, time.Hour)
+	if !ok || again.ID != job.ID {
+		t.Fatal("expired lease not reclaimed")
 	}
-	if err := s.CompleteJob(ctx, "w", "mvgm", "1", AutoApplyProvider, 0, "auto_apply", "0", nil); err != nil {
+	if err := s.FinishAgentJob(ctx, again, "sent", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AgentJobByID(ctx, job.ID); !errors.Is(err, ErrNoAgentJob) {
+	if _, err := s.LeasedAgentJob(ctx, job.ID, again.Lease); !errors.Is(err, ErrNoAgentJob) {
 		t.Errorf("reported job still leased: %v", err)
+	}
+}
+
+// A report under a lease that ran out and was claimed again is refused,
+// and the current claim can still report.
+func TestAgentJobFencing(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	if _, err := s.EnqueueJob(ctx, "w", "mvgm", "1", AutoApplyProvider, 0, "auto_apply", "0"); err != nil {
+		t.Fatal(err)
+	}
+	first, ok, err := s.ClaimAgentJob(ctx, time.Hour)
+	if err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	if _, err := s.db.Exec(`UPDATE notification_jobs SET claimed_until=? WHERE rowid=?`, ts(time.Now().Add(-time.Minute)), first.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The expired claim cannot report even before anyone reclaims it.
+	if _, err := s.LeasedAgentJob(ctx, first.ID, first.Lease); !errors.Is(err, ErrNoAgentJob) {
+		t.Errorf("expired lease accepted: %v", err)
+	}
+	second, ok, err := s.ClaimAgentJob(ctx, time.Hour)
+	if err != nil || !ok || second.ID != first.ID || second.Lease <= first.Lease {
+		t.Fatalf("reclaim: %+v %v %v", second, ok, err)
+	}
+	if _, err := s.LeasedAgentJob(ctx, first.ID, first.Lease); !errors.Is(err, ErrNoAgentJob) {
+		t.Errorf("old lease accepted after reclaim: %v", err)
+	}
+	if err := s.FinishAgentJob(ctx, first, "failed", "late"); !errors.Is(err, ErrNoAgentJob) {
+		t.Errorf("old lease finished the job: %v", err)
+	}
+	if _, err := s.LeasedAgentJob(ctx, second.ID, second.Lease); err != nil {
+		t.Errorf("current lease refused: %v", err)
+	}
+	if err := s.FinishAgentJob(ctx, second, "sent", ""); err != nil {
+		t.Errorf("current lease cannot finish: %v", err)
+	}
+}
+
+// Two watches matching one listing queue two jobs; the listing is
+// applied to once.
+func TestAgentJobOnePerListing(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	for _, w := range []string{"w1", "w2"} {
+		if _, err := s.EnqueueJob(ctx, w, "mvgm", "1", AutoApplyProvider, 0, "auto_apply", "0"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job, ok, err := s.ClaimAgentJob(ctx, time.Hour)
+	if err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	// Not handed out while the other job for the listing is leased.
+	if other, ok, _ := s.ClaimAgentJob(ctx, time.Hour); ok {
+		t.Fatalf("second job leased alongside the first: %+v", other)
+	}
+	if err := s.FinishAgentJob(ctx, job, "sent", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordApplication(ctx, "mvgm", "1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if other, ok, _ := s.ClaimAgentJob(ctx, time.Hour); ok {
+		t.Fatalf("applied listing leased again via %s", other.Watch)
+	}
+	if st, err := s.AgentStatus(ctx); err != nil || st.Waiting != 0 {
+		t.Errorf("applied listing still waiting: %+v %v", st, err)
 	}
 }
 

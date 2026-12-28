@@ -51,12 +51,23 @@ func (q agentQueue) Next(ctx context.Context) (store.AgentJob, bool, error) {
 
 func (q agentQueue) Report(ctx context.Context, id int64, r api.AgentResult) error {
 	s := q.store
-	job, err := s.AgentJobByID(ctx, id)
+	ctx = context.WithoutCancel(ctx) // finish recording even if the agent hangs up
+	log := logging.From(ctx)
+	job, err := s.LeasedAgentJob(ctx, id, r.Lease)
+	if errors.Is(err, store.ErrNoAgentJob) && r.Status == "sent" {
+		// The lease ran out but the application went out: record it, so
+		// no other claim of this listing applies again. The job itself
+		// belongs to its current claim.
+		if late, lerr := s.AgentJobByID(ctx, id); lerr == nil {
+			if _, rerr := recordApplication(ctx, s, late.Source, late.ListingID, nil); rerr != nil {
+				return rerr
+			}
+			log.Warn("late agent report: application recorded, job left to its current lease", "job", id, "listing", late.Source+"/"+late.ListingID)
+		}
+	}
 	if err != nil {
 		return err
 	}
-	ctx = context.WithoutCancel(ctx) // finish recording even if the agent hangs up
-	log := logging.From(ctx)
 	if len(r.Removed) > 0 {
 		forgetRemoved(ctx, s, job.Source, r.Removed)
 	}
@@ -67,7 +78,7 @@ func (q agentQueue) Report(ctx context.Context, id int64, r api.AgentResult) err
 	var event string
 	switch r.Status {
 	case "sent":
-		if err := s.CompleteJob(ctx, job.Watch, job.Source, job.ListingID, autoApplyJob, job.Generation, "auto_apply", job.EventKey, nil); err != nil {
+		if err := s.FinishAgentJob(ctx, job, "sent", ""); err != nil {
 			return err
 		}
 		if _, err := recordApplication(ctx, s, job.Source, job.ListingID, nil); err != nil {
@@ -76,19 +87,19 @@ func (q agentQueue) Report(ctx context.Context, id int64, r api.AgentResult) err
 		log.Info("agent applied automatically", "watch", job.Watch, "listing", job.Source+"/"+job.ListingID)
 		event = "auto_applied"
 	case "skipped":
-		if err := s.SkipJob(ctx, job.Watch, job.Source, job.ListingID, autoApplyJob, job.Generation, "auto_apply", job.EventKey, errors.New(r.Error)); err != nil {
+		if err := s.FinishAgentJob(ctx, job, "skipped", r.Error); err != nil {
 			return err
 		}
 		log.Info("agent skipped automatic application", "watch", job.Watch, "listing", job.Source+"/"+job.ListingID, "reason", r.Error)
 		event, note = "auto_apply_skipped", note+"⏭ "+r.Error+"\n"
 	default: // failed: retried with the jobs' backoff; alert only the last try
 		log.Warn("agent automatic application failed", "watch", job.Watch, "listing", job.Source+"/"+job.ListingID, "err", r.Error)
-		if err := s.CompleteJob(ctx, job.Watch, job.Source, job.ListingID, autoApplyJob, job.Generation, "auto_apply", job.EventKey, errors.New(r.Error)); err != nil {
+		if err := s.FinishAgentJob(ctx, job, "failed", r.Error); err != nil {
 			return err
 		}
-		attempts, err := s.JobAttempts(ctx, job.Watch, job.Source, job.ListingID, autoApplyJob, job.Generation, "auto_apply", job.EventKey)
-		if err != nil || attempts < store.MaxJobAttempts {
-			return err
+		attempts := job.Attempts + 1
+		if attempts < store.MaxJobAttempts {
+			return nil
 		}
 		event, note = "auto_apply_failed", note+gaveUpNote(attempts, r.Error)
 	}
@@ -164,10 +175,10 @@ func runAgent(ctx context.Context, args []string) error {
 // agentRun applies for one job and turns the outcome into a report.
 func agentRun(ctx context.Context, who model.Applicant, job store.AgentJob, grace time.Duration) api.AgentResult {
 	if job.URL == "" {
-		return api.AgentResult{Status: "skipped", Error: "the server has no URL for this listing"}
+		return api.AgentResult{Status: "skipped", Error: "the server has no URL for this listing", Lease: job.Lease}
 	}
 	sent, removed, err := runAutoApplier(ctx, who, model.Listing{Source: job.Source, ID: job.ListingID, URL: job.URL}, false, grace)
-	r := api.AgentResult{Status: "sent", Removed: removed}
+	r := api.AgentResult{Status: "sent", Removed: removed, Lease: job.Lease}
 	switch {
 	case err != nil && sources.Permanent(err):
 		r.Status, r.Error = "skipped", err.Error()

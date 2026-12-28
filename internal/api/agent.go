@@ -28,6 +28,9 @@ type AgentResult struct {
 	Status  string   `json:"status"`
 	Error   string   `json:"error,omitempty"`
 	Removed []string `json:"removed,omitempty"`
+	// Lease is the job's lease from the claim. A report whose lease is
+	// no longer the job's current claim is refused (404).
+	Lease int64 `json:"lease,omitempty"`
 }
 
 // agentAuth checks the agent's Bearer token. Browsers never send it on

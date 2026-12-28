@@ -258,3 +258,49 @@ func TestAgentReportRetries(t *testing.T) {
 		t.Fatalf("err %v after %d calls", err, calls)
 	}
 }
+
+// A report under a lease that ran out is refused, but a late "sent" is
+// still recorded as applied so no other claim applies again.
+func TestAgentLateReport(t *testing.T) {
+	src := &autoSource{fakeSource: &fakeSource{key: "fakeagentlate", cityScoped: true}}
+	s, c, _, _ := agentSetup(t, src)
+	ctx := context.Background()
+	if err := checkCycle(ctx, s, c, false); err != nil {
+		t.Fatal(err)
+	}
+	q := agentQueue{store: s, cfg: c}
+	first, ok, err := q.Next(ctx)
+	if err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	expireAgentLeases(t)
+	second, ok, err := q.Next(ctx)
+	if err != nil || !ok || second.ID != first.ID {
+		t.Fatalf("reclaim: %+v %v %v", second, ok, err)
+	}
+	if err := q.Report(ctx, first.ID, api.AgentResult{Status: "failed", Error: "late", Lease: first.Lease}); !errors.Is(err, store.ErrNoAgentJob) {
+		t.Fatalf("late failure accepted: %v", err)
+	}
+	if err := q.Report(ctx, first.ID, api.AgentResult{Status: "sent", Lease: first.Lease}); !errors.Is(err, store.ErrNoAgentJob) {
+		t.Fatalf("late success accepted: %v", err)
+	}
+	if at, _ := s.AppliedAt(ctx, "fakeagentlate", "utrecht-1"); at == "" {
+		t.Error("late success not recorded as applied")
+	}
+	if err := q.Report(ctx, second.ID, api.AgentResult{Status: "sent", Lease: second.Lease}); err != nil {
+		t.Errorf("current lease refused: %v", err)
+	}
+}
+
+// expireAgentLeases makes every leased agent job's lease run out.
+func expireAgentLeases(t *testing.T) {
+	t.Helper()
+	db, err := sql.Open("sqlite", agentDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE notification_jobs SET claimed_until='2000-01-01T00:00:00Z' WHERE status='sending'`); err != nil {
+		t.Fatal(err)
+	}
+}

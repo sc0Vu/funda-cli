@@ -209,7 +209,24 @@ func (s *Store) initLifecycle() error {
  CREATE TABLE IF NOT EXISTS applications(source TEXT NOT NULL,listing_id TEXT NOT NULL,applied_at TEXT NOT NULL,PRIMARY KEY(source,listing_id));
  CREATE TABLE IF NOT EXISTS apply_fields(host TEXT NOT NULL,field TEXT NOT NULL,value TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(host,field));
  CREATE TABLE IF NOT EXISTS agent_heartbeat(id INTEGER PRIMARY KEY CHECK(id=1),last_poll_at TEXT,offline_alerted_at TEXT);`)
-	return err
+	if err != nil {
+		return err
+	}
+	for _, migration := range []struct{ table, col, def string }{
+		// Fencing token of an agent's claim: raised by every claim.
+		{"notification_jobs", "lease_token", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		exists, e := s.columnExists(migration.table, migration.col)
+		if e != nil {
+			return e
+		}
+		if !exists {
+			if _, e = s.db.Exec("ALTER TABLE " + migration.table + " ADD COLUMN " + migration.col + " " + migration.def); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
 }
 
 // migrateSourceSchema upgrades the original single-source schema in place.

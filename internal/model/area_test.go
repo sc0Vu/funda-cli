@@ -10,7 +10,7 @@ func TestAreaSummary(t *testing.T) {
 	}
 	// Without residents the count is shown as is.
 	b := AreaInfo{Found: true, CrimeTo: "2026-11", Crimes: 40, Burglaries: 1}
-	if got := b.Summary(); got != "40 crimes a year, 1 burglaries" {
+	if got := b.Summary(); got != "40 crimes a year, 1 burglary" {
 		t.Errorf("no residents: %s", got)
 	}
 	if got := (AreaInfo{}).Summary(); got != "unknown (location not found)" {

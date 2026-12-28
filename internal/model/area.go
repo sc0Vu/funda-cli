@@ -109,7 +109,7 @@ func (a AreaInfo) Summary() string {
 		if per := a.CrimesPer1000(); per > 0 {
 			crime = fmt.Sprintf("%s crimes per 1,000 residents", trimFloat(per))
 		}
-		parts = append(parts, fmt.Sprintf("%s a year, %d burglaries", crime, a.Burglaries))
+		parts = append(parts, fmt.Sprintf("%s a year, %s", crime, Burglaries(a.Burglaries)))
 	}
 	if a.AvgWOZ > 0 {
 		parts = append(parts, fmt.Sprintf("avg WOZ €%.0fk", a.AvgWOZ/1000))
@@ -126,6 +126,14 @@ func (a AreaInfo) Summary() string {
 func trimFloat(v float64) string {
 	s := fmt.Sprintf("%.1f", v)
 	return strings.TrimSuffix(s, ".0")
+}
+
+// Burglaries formats a home burglary count: "1 burglary", "3 burglaries".
+func Burglaries(n int) string {
+	if n == 1 {
+		return "1 burglary"
+	}
+	return fmt.Sprintf("%d burglaries", n)
 }
 
 // LocationKey is the cache key for a listing's location: its postcode when

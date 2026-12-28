@@ -181,7 +181,11 @@ func printArea(label string, a model.AreaInfo, jsonOut bool) error {
 		fmt.Println("Livability: no Leefbaarometer score here (too few homes)")
 	}
 	if a.CrimeTo != "" {
-		line := fmt.Sprintf("Crime: %d registered from %s to %s, %d home burglaries", a.Crimes, a.CrimeFrom, a.CrimeTo, a.Burglaries)
+		burglaries := fmt.Sprintf("%d home burglaries", a.Burglaries)
+		if a.Burglaries == 1 {
+			burglaries = "1 home burglary"
+		}
+		line := fmt.Sprintf("Crime: %d registered from %s to %s, %s", a.Crimes, a.CrimeFrom, a.CrimeTo, burglaries)
 		if per := a.CrimesPer1000(); per > 0 {
 			line += fmt.Sprintf("; %.1f per 1,000 residents", per)
 		}

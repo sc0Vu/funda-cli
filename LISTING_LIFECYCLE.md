@@ -21,7 +21,7 @@ A new `(source, id)` is stored as a **new listing**, not automatically merged wi
 
 ## Current behavior and limitations
 
-- The lifecycle generation table is independent of the older `notification_deliveries`. When upgrading, run `funda check --no-notify` first to inspect data and verify the watch configuration. That run initializes each new watch: listings known before it are baselined and never alert (unless `notify_existing` is true); listings first discovered during it can still alert on the next normal check.
+- The lifecycle generation table is independent of the older `notification_deliveries`. When upgrading, run `funda check --no-notify` first to inspect data and verify the watch configuration. That run initializes each new watch: listings known before it are baselined and never alert, in that run or later, until they come back on the market as a new generation (unless `notify_existing` is true); listings first discovered during it can still alert on the next normal check.
 - References discovered during a watch's first cycle are not baselined, because the baseline is captured before discovery.
 - A notification for a reactivated property may still be skipped if its details were not refreshed successfully or its status cannot be parsed.
 - `check` takes a database lock (2-hour lease), so a second `check` or `watch` cycle on the same SQLite file refuses to run instead of overlapping.

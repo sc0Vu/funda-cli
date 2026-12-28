@@ -282,14 +282,18 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 			if !w.Accepts(l) {
 				continue
 			}
-			// Suppress only references known before the first scan. New
-			// references discovered during that scan remain eligible.
-			baseline, err := s.WasBaselineRef(ctx, w.Name, l.Source, l.ID)
-			if err != nil {
-				return err
-			}
-			if !initialized && !c.NotifyExisting && baseline {
-				continue
+			// Listings known before the watch's first scan never alert,
+			// in that scan or later, unless they come back on the market
+			// (a new generation). References discovered during the first
+			// scan are not baselined and remain eligible.
+			if !c.NotifyExisting && generation == 0 {
+				baseline, err := s.WasBaselineRef(ctx, w.Name, l.Source, l.ID)
+				if err != nil {
+					return err
+				}
+				if baseline {
+					continue
+				}
 			}
 			// Listings the user already applied to need no more alerts.
 			appliedAt, err := s.AppliedAt(ctx, l.Source, l.ID)

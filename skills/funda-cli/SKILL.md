@@ -48,7 +48,7 @@ details. If a search returns `[]`, check `funda search --city CITY --unfetched
 ```sh
 funda search --city amstelveen --category rent --max-price 1800 --min-area 50 --fetched --json
 funda search --postcode 1181-1189,1111-1113,1115 --category rent --json
-funda view --json <listing-id>          # one listing, plus MVGM rental conditions and cached "flood"
+funda view --json <listing-id>          # one listing, plus MVGM rental conditions and cached "flood" and "area"
 ```
 
 Flags: `--source all|funda|mvgm|kamernet|housinganywhere|vesteda|canvas|ourdomain`, `--city`, `--postcode`, `--category
@@ -114,13 +114,16 @@ watches:
     min_bedrooms: 1
     max_flood_depth: 0.5          # optional: skip listings that could flood deeper (meters; 0 = dry only)
     show_flood: true              # optional: add the flood depth to alerts
+    min_safety: 5                 # optional: skip listings whose Leefbaarometer safety class (1-9) is lower
+    show_area: true               # optional: add safety, livability, crime and neighbourhood figures to alerts
     notify: [tg]
 ```
 
 Alerts list address, postcode, price, size, bedrooms, energy label and,
 for MVGM and Vesteda, the required gross income. Watches with
-`max_flood_depth` or `show_flood` also get a `🌊 Flood:` line. A listing
-whose flood data cannot be fetched is kept.
+`max_flood_depth` or `show_flood` also get a `🌊 Flood:` line, and watches
+with `min_safety` or `show_area` a `🏘 Neighbourhood:` line. A listing
+whose flood or area data cannot be fetched is kept.
 
 ## Market statistics
 
@@ -183,6 +186,24 @@ when PDOK does not know the postcode). `found: false` means no service
 could place the location. Results are cached per postcode in the database;
 `--refresh` asks again. Not covered: rain, groundwater and sewer flooding.
 See FLOOD.md.
+
+## Neighbourhood: safety, livability, crime
+
+```sh
+funda area 3512JE [21]         # postcode (and house number)
+funda area <listing-id>        # a stored listing
+funda area --city utrecht      # fill the cache for a city's fetched listings (--limit 50)
+funda area --json 3512JE 21    # {"key","found","latitude","longitude","livability_year","grid_code","livability","safety","physical","social","amenities","housing","buurt_code","buurt_name","municipality","figures_year","residents","avg_woz","rented_pct","crime_from","crime_to","crimes","burglaries","checked_at","crimes_per_1000"}
+```
+
+Scores are Leefbaarometer classes for the 100 m grid cell, 1 to 9, higher
+is better. `livability` is overall (1 very poor to 9 excellent); `safety`,
+`physical`, `social`, `amenities` and `housing` compare with the Dutch
+average (5 = average). 0 means no score there. `crimes` and `burglaries`
+are police-registered counts in the CBS neighbourhood (`buurt_code`) from
+`crime_from` to `crime_to` (12 months, `YYYY-MM`); `crimes_per_1000` divides
+by `residents`, which inflates busy centres. `avg_woz` is in euros. Cached
+per postcode; `--refresh` asks again. See AREA.md.
 
 Providers: `telegram`, `webhook` (`url_env`, HTTPS only), `smtp` (`host`,
 `port` 465 or 587, `username_env`, `password_env`, `from`, `to`). Secrets are

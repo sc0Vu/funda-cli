@@ -53,3 +53,26 @@ func TestAcceptsFlood(t *testing.T) {
 		t.Error("watch without max_flood_depth rejected a listing")
 	}
 }
+
+func TestAcceptsArea(t *testing.T) {
+	six := 6
+	w := Watch{MinSafety: &six}
+	for _, tc := range []struct {
+		a     model.AreaInfo
+		known bool
+		want  bool
+	}{
+		{model.AreaInfo{Found: true, Safety: 6}, true, true},
+		{model.AreaInfo{Found: true, Safety: 5}, true, false},
+		{model.AreaInfo{Found: true}, true, true},             // no score there
+		{model.AreaInfo{}, true, true},                        // location not found
+		{model.AreaInfo{Found: true, Safety: 1}, false, true}, // lookup failed
+	} {
+		if got := w.AcceptsArea(tc.a, tc.known); got != tc.want {
+			t.Errorf("AcceptsArea(%+v, %v) = %v", tc.a, tc.known, got)
+		}
+	}
+	if !(Watch{}).AcceptsArea(model.AreaInfo{Found: true, Safety: 1}, true) {
+		t.Error("watch without min_safety rejected a listing")
+	}
+}

@@ -160,6 +160,8 @@ function watchFilters(w) {
     ["Min bedrooms", w.min_bedrooms || "any"],
     w.max_flood_depth != null && ["Max flood depth", w.max_flood_depth + " m"],
     w.show_flood && w.max_flood_depth == null && ["Flood", "shown in alerts"],
+    w.min_safety != null && ["Min safety", w.min_safety + "/9"],
+    w.show_area && w.min_safety == null && ["Neighbourhood", "shown in alerts"],
     ["Notify", w.notify.map((p) => p.name + " (" + p.type + ")").join(", ") || "nobody"],
   ];
 }

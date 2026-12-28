@@ -292,6 +292,21 @@ func TestLoadMaxFloodDepth(t *testing.T) {
 	if _, err := load(", max_flood_depth: -1"); err == nil {
 		t.Fatal("negative depth accepted")
 	}
+	if c.Watches[0].UsesArea() {
+		t.Fatal("area on without min_safety or show_area")
+	}
+	c, err = load(", min_safety: 6")
+	if err != nil || c.Watches[0].MinSafety == nil || *c.Watches[0].MinSafety != 6 || !c.Watches[0].UsesArea() {
+		t.Fatalf("min_safety: %+v %v", c.Watches, err)
+	}
+	if c, err = load(", show_area: true"); err != nil || !c.Watches[0].UsesArea() || c.Watches[0].MinSafety != nil {
+		t.Fatalf("show_area: %+v %v", c.Watches, err)
+	}
+	for _, bad := range []string{", min_safety: 0", ", min_safety: 10"} {
+		if _, err := load(bad); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
 }
 
 func TestLoadStatusCheck(t *testing.T) {

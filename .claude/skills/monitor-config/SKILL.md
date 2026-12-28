@@ -33,6 +33,11 @@ names. Examples: `examples/monitor.json`, `examples/monitor.yaml`.
   flood data cannot be fetched are kept. `show_flood: true` adds the depth
   to alerts without filtering. Either field makes the monitor call PDOK,
   LIWO and maybe overstroomik.nl once per new postcode among the matches.
+- `min_safety` (1 to 9): skip matches whose Leefbaarometer safety class
+  (see AREA.md) is lower; 5 is the Dutch average. Listings without area
+  data or score are kept. `show_area: true` adds the neighbourhood line to
+  alerts without filtering. Either field makes the monitor call PDOK, the
+  Leefbaarometer and CBS once per new postcode among the matches.
 - `auto_apply: true` (MVGM watches; OurDomain watches for Bullewijk flats,
   which also need `apply.residence` and `apply.auto_consent`): send a
   viewing request to each new match without the user (see MVGM.md "Apply

@@ -151,6 +151,9 @@ CREATE TABLE IF NOT EXISTS rental_details (
 	if err := s.initFlood(); err != nil {
 		return err
 	}
+	if err := s.initArea(); err != nil {
+		return err
+	}
 	return s.initStatusHistory()
 }
 

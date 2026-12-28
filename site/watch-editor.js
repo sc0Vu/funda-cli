@@ -146,6 +146,9 @@
           field('Max flood depth (m)', bound(w, 'max_flood_depth', { type: 'number', placeholder: 'any', step: 0.1 }), 'Skip listings that could flood deeper if the dikes fail. 0 means dry only.'),
           h('div', { class: 'we-field' }, checkbox(w, 'show_flood', 'Show flood depth in alerts'),
             h('small', {}, 'From Rijkswaterstaat flood maps; on whenever a max flood depth is set.')),
+          field('Min safety (1–9)', bound(w, 'min_safety', { type: 'number', placeholder: 'any', min: 1, max: 9, step: 1 }), 'Skip listings whose Leefbaarometer safety class is lower. 5 is about the Dutch average.'),
+          h('div', { class: 'we-field' }, checkbox(w, 'show_area', 'Show neighbourhood in alerts'),
+            h('small', {}, 'Safety, livability, crime and neighbourhood figures; on whenever a min safety is set.')),
           field('Postcodes', bound(w, 'postcodes', { placeholder: '3511, 3512AB, 1181-1189' }), 'Optional: areas, prefixes or LO-HI ranges, comma separated. Empty means the whole city.', true),
           field('Notify', notify, null, true),
           src.auto_apply ? h('div', { class: 'we-field wide' }, checkbox(w, 'auto_apply', 'Apply automatically to new matches'),
@@ -273,6 +276,8 @@
       if (w.auto_apply && (SOURCES[w.source] || {}).auto_apply) o.auto_apply = true;
       o.max_flood_depth = num(w.max_flood_depth);
       if (w.show_flood) o.show_flood = true;
+      o.min_safety = num(w.min_safety);
+      if (w.show_area) o.show_area = true;
       return clean(o);
     });
     if (state.agent) c.agent = { token_env: state.agent.token_env };
@@ -302,6 +307,7 @@
       max_price: w.max_price ?? '', min_area: w.min_area ?? '', min_bedrooms: w.min_bedrooms ?? '',
       postcodes: [].concat(w.postcodes || []).join(', '), notify: w.notify || [], auto_apply: !!w.auto_apply,
       max_flood_depth: w.max_flood_depth ?? '', show_flood: !!w.show_flood,
+      min_safety: w.min_safety ?? '', show_area: !!w.show_area,
     }));
     s.apply = c.apply ? { ...c.apply } : null;
     s.agent = c.agent ? { token_env: c.agent.token_env || '' } : null;
@@ -335,6 +341,7 @@
       else if (!src.categories.includes(w.category)) err(`${label}: ${w.source} supports ${src.categories.join(', ')} only`);
       for (const k of ['max_price', 'min_area', 'min_bedrooms']) if (w[k] < 0) err(`${label}: negative filters`);
       if (w.max_flood_depth < 0) err(`${label}: max_flood_depth must be 0 or more meters`);
+      if (w.min_safety != null && (w.min_safety < 1 || w.min_safety > 9 || !Number.isInteger(w.min_safety))) err(`${label}: min_safety must be 1 to 9`);
       if (w.postcodes) {
         const res = checkPostcodes(w.postcodes.join(','));
         if (res.error) err(`${label}: ${res.error}`);

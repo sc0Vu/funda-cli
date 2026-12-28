@@ -8,6 +8,7 @@ import (
 	"github.com/sc0vu/funda-cli/internal/client"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -396,6 +397,9 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 		log.Info("watch checked", "watch", w.Name, "candidates", len(listings), "fresh_matches", matches)
 	}
 	if !noNotify {
+		if err := retryAlerts(ctx, s, c); err != nil {
+			return err
+		}
 		if err := checkAgentOnline(ctx, s, c, time.Now()); err != nil {
 			return err
 		}
@@ -534,49 +538,112 @@ func gaveUpNote(attempts int, reason string) string {
 }
 
 // notifyWatch sends one alert event for l to each of w's providers, once
-// per provider (notification jobs). note is put before the message.
+// per provider (notification jobs). note is put before the message and
+// kept with the job, so a retry sends the same message.
 func notifyWatch(ctx context.Context, s *store.Store, c monitor.Config, w monitor.Watch, l model.Listing, generation int, eventType, eventKey, note string) error {
-	log := logging.From(ctx)
 	for _, name := range w.Notify {
-		if err := s.QueueJob(ctx, w.Name, l.Source, l.ID, name, generation, eventType, eventKey); err != nil {
+		if err := s.QueueAlert(ctx, w.Name, l.Source, l.ID, name, generation, eventType, eventKey, note); err != nil {
 			return err
 		}
-		claimed, err := s.ClaimJob(ctx, w.Name, l.Source, l.ID, name, generation, eventType, eventKey)
-		if err != nil {
+		if err := sendAlert(ctx, s, c, w, l, name, generation, eventType, eventKey, note); err != nil {
 			return err
 		}
-		if !claimed {
+	}
+	return nil
+}
+
+// sendAlert claims a queued alert job and sends it to provider name. A
+// job that is not due (sent, leased, waiting for its backoff) is left.
+func sendAlert(ctx context.Context, s *store.Store, c monitor.Config, w monitor.Watch, l model.Listing, name string, generation int, eventType, eventKey, note string) error {
+	log := logging.From(ctx)
+	claimed, err := s.ClaimJob(ctx, w.Name, l.Source, l.ID, name, generation, eventType, eventKey)
+	if err != nil || !claimed {
+		return err
+	}
+	var details *model.RentalDetails
+	if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
+		details = &d
+	}
+	var floodRisk *model.FloodRisk
+	if key := model.FloodKey(l); w.UsesFlood() && key != "" {
+		// The match loop filled the cache; read it, never fetch here.
+		if r, ok, err := s.Flood(ctx, key); err == nil && ok {
+			floodRisk = &r
+		}
+	}
+	var areaInfo *model.AreaInfo
+	if key := model.LocationKey(l); w.UsesArea() && key != "" {
+		// The match loop filled the cache; read it, never fetch here.
+		if a, ok, err := s.Area(ctx, key); err == nil && ok {
+			areaInfo = &a
+		}
+	}
+	message := note + alert.FormatWith(w.Name, eventType, eventKey, l, details, floodRisk, areaInfo)
+	sendErr := sendNotification(ctx, c.Providers[name], message)
+	// Record the outcome even if Ctrl+C arrived during Send:
+	// a job left "sending" would be resent after 3 minutes.
+	if err := s.CompleteJob(context.WithoutCancel(ctx), w.Name, l.Source, l.ID, name, generation, eventType, eventKey, sendErr); err != nil {
+		return err
+	}
+	if sendErr != nil {
+		log.Error("notification failed", "watch", w.Name, "provider", name, "event", eventType, "listing", l.Source+"/"+l.ID, "err", sendErr)
+	} else {
+		log.Info("notification sent", "watch", w.Name, "provider", name, "event", eventType, "listing", l.Source+"/"+l.ID)
+	}
+	return nil
+}
+
+// listingEvents are alerts about a listing on the market; they are only
+// worth retrying while it still is, in the same generation. Other events
+// (automatic application outcomes) report something that happened and
+// are retried regardless.
+var listingEvents = map[string]bool{"new_match": true, "reopened": true, "price_drop": true}
+
+// retryAlerts sends alert jobs that are due again (failed past their
+// backoff, a lease that ran out, or queued and never sent), independent
+// of whether their listing still matches: an applied listing is skipped
+// by the match loop, but its "Applied automatically" alert must still go
+// out. Jobs whose watch or provider left the config are left alone.
+func retryAlerts(ctx context.Context, s *store.Store, c monitor.Config) error {
+	log := logging.From(ctx)
+	due, err := s.DueAlerts(ctx, store.AutoApplyProvider, 24*time.Hour, 100)
+	if err != nil {
+		return err
+	}
+	watches := map[string]monitor.Watch{}
+	for _, w := range c.Watches {
+		watches[w.Name] = w
+	}
+	for _, j := range due {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		w, ok := watches[j.Watch]
+		if !ok || !slices.Contains(w.Notify, j.Provider) {
 			continue
 		}
-		var details *model.RentalDetails
-		if d, err := s.RentalDetails(ctx, l.Source, l.ID); err == nil {
-			details = &d
+		if _, ok := c.Providers[j.Provider]; !ok {
+			continue
 		}
-		var floodRisk *model.FloodRisk
-		if key := model.FloodKey(l); w.UsesFlood() && key != "" {
-			// The match loop filled the cache; read it, never fetch here.
-			if r, ok, err := s.Flood(ctx, key); err == nil && ok {
-				floodRisk = &r
+		if listingEvents[j.EventType] {
+			gen, active, err := s.ActiveGeneration(ctx, j.Source, j.ListingID)
+			if err != nil {
+				return err
+			}
+			if !active || gen != j.Generation {
+				if err := s.SkipJob(ctx, j.Watch, j.Source, j.ListingID, j.Provider, j.Generation, j.EventType, j.EventKey, errors.New("listing no longer on the market")); err != nil {
+					return err
+				}
+				continue
 			}
 		}
-		var areaInfo *model.AreaInfo
-		if key := model.LocationKey(l); w.UsesArea() && key != "" {
-			// The match loop filled the cache; read it, never fetch here.
-			if a, ok, err := s.Area(ctx, key); err == nil && ok {
-				areaInfo = &a
-			}
+		l, err := findListing(ctx, s, j.Source, j.ListingID)
+		if err != nil {
+			log.Warn("alert retry: listing not found", "watch", j.Watch, "listing", j.Source+"/"+j.ListingID, "err", err)
+			continue
 		}
-		message := note + alert.FormatWith(w.Name, eventType, eventKey, l, details, floodRisk, areaInfo)
-		sendErr := sendNotification(ctx, c.Providers[name], message)
-		// Record the outcome even if Ctrl+C arrived during Send:
-		// a job left "sending" would be resent after 3 minutes.
-		if err := s.CompleteJob(context.WithoutCancel(ctx), w.Name, l.Source, l.ID, name, generation, eventType, eventKey, sendErr); err != nil {
+		if err := sendAlert(ctx, s, c, w, l, j.Provider, j.Generation, j.EventType, j.EventKey, j.Note); err != nil {
 			return err
-		}
-		if sendErr != nil {
-			log.Error("notification failed", "watch", w.Name, "provider", name, "event", eventType, "listing", l.Source+"/"+l.ID, "err", sendErr)
-		} else {
-			log.Info("notification sent", "watch", w.Name, "provider", name, "event", eventType, "listing", l.Source+"/"+l.ID)
 		}
 	}
 	return nil

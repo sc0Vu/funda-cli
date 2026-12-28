@@ -215,6 +215,8 @@ func (s *Store) initLifecycle() error {
 	for _, migration := range []struct{ table, col, def string }{
 		// Fencing token of an agent's claim: raised by every claim.
 		{"notification_jobs", "lease_token", "INTEGER NOT NULL DEFAULT 0"},
+		// Text put before an alert's message, kept so a retry sends the same.
+		{"notification_jobs", "note", "TEXT"},
 	} {
 		exists, e := s.columnExists(migration.table, migration.col)
 		if e != nil {
@@ -1062,6 +1064,45 @@ func (s *Store) QueueJob(ctx context.Context, watch, source, id, provider string
 	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO notification_jobs(watch_name,source,listing_id,provider,generation,event_type,event_key) VALUES(?,?,?,?,?,?,?)`, watch, source, id, provider, gen, eventType, eventKey)
 	return err
 }
+
+// QueueAlert queues an alert job like QueueJob, keeping note (the text
+// put before the message) for retries.
+func (s *Store) QueueAlert(ctx context.Context, watch, source, id, provider string, gen int, eventType, eventKey, note string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO notification_jobs(watch_name,source,listing_id,provider,generation,event_type,event_key,note) VALUES(?,?,?,?,?,?,?,?)`, watch, source, id, provider, gen, eventType, eventKey, note)
+	return err
+}
+
+// DueAlert is a notification job due to be sent (again).
+type DueAlert struct {
+	Watch, Source, ListingID, Provider string
+	Generation                         int
+	EventType, EventKey, Note          string
+}
+
+// DueAlerts returns up to limit jobs, oldest first, that ClaimJob would
+// take now: pending, failed past their backoff, or a lease that ran out,
+// with tries left. Jobs of provider except and jobs queued more than
+// maxAge ago (stale news) are left out.
+func (s *Store) DueAlerts(ctx context.Context, except string, maxAge time.Duration, limit int) ([]DueAlert, error) {
+	now := ts(time.Now())
+	rows, err := s.db.QueryContext(ctx, `SELECT watch_name,source,listing_id,provider,generation,event_type,event_key,COALESCE(note,'') FROM notification_jobs
+ WHERE provider!=? AND attempts<`+maxAttemptsSQL+` AND ((status IN ('pending','failed') AND (next_attempt_at IS NULL OR next_attempt_at<=?)) OR (status='sending' AND claimed_until<?))
+ AND created_at>=? ORDER BY created_at,rowid LIMIT ?`, except, now, now, time.Now().UTC().Add(-maxAge).Format(time.DateTime), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DueAlert
+	for rows.Next() {
+		var a DueAlert
+		if err := rows.Scan(&a.Watch, &a.Source, &a.ListingID, &a.Provider, &a.Generation, &a.EventType, &a.EventKey, &a.Note); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) ClaimJob(ctx context.Context, watch, source, id, provider string, gen int, eventType, eventKey string) (bool, error) {
 	now := ts(time.Now())
 	res, err := s.db.ExecContext(ctx, `UPDATE notification_jobs SET status='sending',claimed_until=? WHERE watch_name=? AND source=? AND listing_id=? AND provider=? AND generation=? AND event_type=? AND event_key=? AND attempts<`+maxAttemptsSQL+` AND ((status IN ('pending','failed') AND (next_attempt_at IS NULL OR next_attempt_at<=?)) OR (status='sending' AND claimed_until<?))`, ts(time.Now().Add(3*time.Minute)), watch, source, id, provider, gen, eventType, eventKey, now, now)

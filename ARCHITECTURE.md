@@ -103,7 +103,13 @@ uses too (flood and area data from the cache only):
    flood outlook first (cached per postcode in `flood_lookups`); the alert
    reads it from the cache. Watches with `min_safety` or `show_area` do the
    same with `area_lookups`.
-6. Write the heartbeat file (`FUNDA_HEALTH_FILE`) used by `funda health`.
+6. Retry: send alert jobs that are due again (failed past their backoff, a
+   lease that ran out), whether or not their listing still matched in step 5,
+   so an "Applied automatically" alert is not lost when the listing is now
+   skipped as applied. Jobs queued over 24 hours ago are left; listing alerts
+   (`new_match`, `reopened`, `price_drop`) whose listing left the market or
+   changed generation are skipped.
+7. Write the heartbeat file (`FUNDA_HEALTH_FILE`) used by `funda health`.
 
 A watch needs at least one city because discovery and refresh are per city and
 postcodes are only known after enrichment. Postcode areas filter inside those

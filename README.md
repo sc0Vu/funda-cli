@@ -512,7 +512,9 @@ and leaves the check lock to expire (see
 [LISTING_LIFECYCLE.md](LISTING_LIFECYCLE.md)). Do not run concurrent checks against the same database. The first
 successful check establishes a baseline when `notify_existing` is false. Each
 watch can name multiple providers, and delivery status is stored per
-watch/property/provider. Supported providers: Telegram, HTTPS JSON webhook
+watch/property/provider. A failed alert is retried with backoff (up to 5
+tries, within 24 hours) in later checks, even after its listing stops
+matching; alerts about a listing that has left the market are dropped. Supported providers: Telegram, HTTPS JSON webhook
 and SMTP email (see [EMAIL_MONITORING.md](EMAIL_MONITORING.md)). A check refreshes up to
 `enrich_limit` missing/stale properties per watch city, so a large initial backfill
 may require several checks. A watch can cover several

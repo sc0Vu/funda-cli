@@ -6,7 +6,7 @@
 
 - `listing_refs.lastmod` is retained from the source sitemap (when available).
 - `listings.enriched_lastmod` records the sitemap value used for the most recent successful enrichment.
-- A changed nonempty `lastmod` triggers re-enrichment even when `refresh_after` has not elapsed.
+- A changed nonempty `lastmod` triggers re-enrichment even when `refresh_after` has not elapsed, and before the listing's scheduled `status_refresh` recheck (`next_check_at`), except during the backoff after a failed fetch. Changed listings are refreshed first.
 - The existing SQLite database is migrated automatically when opened.
 - `lastmod` means URL modification, **not** listing publication. A new or changed sitemap entry does not establish that a property was newly published.
 

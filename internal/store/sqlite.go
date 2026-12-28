@@ -677,8 +677,9 @@ WHERE ` + strings.Join(where, " AND ") + ` ORDER BY r.last_seen_at DESC LIMIT ?`
 
 // RefreshCandidates returns missing or stale detail records for the
 // specified watch. Never-fetched references and due rechecks share the
-// limit: each gets at least half, and either may use what the other leaves,
-// so a city with many active listings still fetches its new ones.
+// limit: each gets about half (new references the odd slot), and either
+// may use what the other leaves, so a city with many active listings
+// still fetches its new ones.
 func (s *Store) RefreshCandidates(ctx context.Context, source, city, category string, olderThan time.Time, limit int) ([]model.ListingRef, error) {
 	if limit <= 0 {
 		limit = 50
@@ -688,17 +689,25 @@ func (s *Store) RefreshCandidates(ctx context.Context, source, city, category st
 	const cols = `SELECT r.source,r.id,r.url,r.city,r.transaction_type,r.lastmod,r.first_seen_at,r.last_seen_at
  FROM listing_refs r LEFT JOIN listings l ON l.source=r.source AND l.id=r.id
  LEFT JOIN listing_lifecycle lc ON lc.source=r.source AND lc.listing_id=r.id
- WHERE r.source=? AND LOWER(r.city)=LOWER(?) AND r.transaction_type=? AND (lc.next_check_at IS NULL OR lc.next_check_at<=?)`
-	fresh, err := s.refs(ctx, cols+` AND l.id IS NULL ORDER BY r.first_seen_at ASC, r.id ASC LIMIT ?`, source, city, category, now, limit)
+ WHERE r.source=? AND LOWER(r.city)=LOWER(?) AND r.transaction_type=?`
+	const due = `(lc.next_check_at IS NULL OR lc.next_check_at<=?)`
+	const changed = `(r.lastmod IS NOT NULL AND r.lastmod != '' AND COALESCE(l.enriched_lastmod, '') != r.lastmod)`
+	fresh, err := s.refs(ctx, cols+` AND `+due+` AND l.id IS NULL ORDER BY r.first_seen_at ASC, r.id ASC LIMIT ?`, source, city, category, now, limit)
 	if err != nil {
 		return nil, err
 	}
-	stale, err := s.refs(ctx, cols+` AND l.id IS NOT NULL AND (lc.next_check_at IS NOT NULL OR l.fetched_at<? OR (r.lastmod IS NOT NULL AND r.lastmod != '' AND COALESCE(l.enriched_lastmod, '') != r.lastmod))
- ORDER BY CASE WHEN lc.next_check_at IS NOT NULL THEN 0 WHEN (r.lastmod IS NOT NULL AND r.lastmod != '' AND COALESCE(l.enriched_lastmod, '') != r.lastmod) THEN 1 ELSE 2 END, COALESCE(lc.next_check_at,l.fetched_at) ASC, r.id ASC LIMIT ?`, source, city, category, now, cutoff, limit)
+	// A changed sitemap lastmod (a price cut, a rented listing back on the
+	// market) is checked before its scheduled recheck, but never during
+	// the backoff after a failed fetch (last_http_status not 200).
+	stale, err := s.refs(ctx, cols+` AND l.id IS NOT NULL AND (`+due+` OR (`+changed+` AND COALESCE(lc.last_http_status,200)=200))
+ AND (lc.next_check_at IS NOT NULL OR l.fetched_at<? OR `+changed+`)
+ ORDER BY CASE WHEN `+changed+` THEN 0 WHEN lc.next_check_at IS NOT NULL THEN 1 ELSE 2 END, COALESCE(lc.next_check_at,l.fetched_at) ASC, r.id ASC LIMIT ?`, source, city, category, now, cutoff, limit)
 	if err != nil {
 		return nil, err
 	}
-	nFresh := min(len(fresh), max(limit/2, limit-len(stale)))
+	// New references get at least half, rounded up, so a limit of 1 does
+	// not hand every slot to rechecks.
+	nFresh := min(len(fresh), max((limit+1)/2, limit-len(stale)))
 	nStale := min(len(stale), limit-nFresh)
 	return append(fresh[:nFresh], stale[:nStale]...), nil
 }

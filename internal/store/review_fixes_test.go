@@ -256,3 +256,63 @@ func TestOpenApplications(t *testing.T) {
 		t.Errorf("other source: %+v", open)
 	}
 }
+
+// A changed sitemap lastmod is checked before its scheduled recheck, but
+// not during the backoff after a failed fetch.
+func TestRefreshCandidatesChangedLastmodSkipsTimer(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	iv := func(string) time.Duration { return time.Hour }
+	setLastmod := func(v string) {
+		t.Helper()
+		now := time.Now().UTC()
+		r := model.ListingRef{Source: "funda", ID: "a", URL: "https://example.org/a", City: "Utrecht", TransactionType: "rent", LastMod: v, FirstSeenAt: now, LastSeenAt: now}
+		if err := s.UpsertRefs(ctx, []model.ListingRef{r}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	candidates := func() int {
+		t.Helper()
+		refs, err := s.RefreshCandidates(ctx, "funda", "utrecht", "rent", time.Now().Add(-time.Hour), 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(refs)
+	}
+	addListing(t, s, "a", time.Now())
+	setLastmod("2026-01-01")
+	if err := s.RecordFetchSuccess(ctx, "funda", "a", "available", iv); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkEnrichedLastmod(ctx, "funda", "a", "2026-01-01"); err != nil {
+		t.Fatal(err)
+	}
+	if n := candidates(); n != 0 {
+		t.Fatalf("unchanged listing before its recheck: %d candidates", n)
+	}
+	setLastmod("2026-01-02")
+	if n := candidates(); n != 1 {
+		t.Fatalf("changed lastmod waited for the timer: %d candidates", n)
+	}
+	if err := s.RecordFetchFailure(ctx, "funda", "a", 503, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if n := candidates(); n != 0 {
+		t.Fatalf("changed lastmod ignored the failure backoff: %d candidates", n)
+	}
+}
+
+// With a limit of 1 a new reference still gets the slot.
+func TestRefreshCandidatesLimitOne(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	addListing(t, s, "old", time.Now().Add(-2*time.Hour))
+	addRef(t, s, "new")
+	refs, err := s.RefreshCandidates(ctx, "funda", "utrecht", "rent", time.Now().Add(-time.Hour), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 1 || refs[0].ID != "new" {
+		t.Fatalf("limit 1: %v", refs)
+	}
+}

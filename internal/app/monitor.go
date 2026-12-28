@@ -169,8 +169,10 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 	cutoff := time.Now().Add(-refresh)
 	// Each source/city/category is discovered once, regardless of watch count.
 	// The Funda sitemap covers all cities, so it is synced once per category.
-	// A source that fails (403, a site redesign) is skipped for this cycle,
-	// so the other sources still refresh and alert. The check fails only
+	// A failed sync (403, a site redesign) only means no new references
+	// from that source this cycle: its known listings are still refreshed
+	// one by one and alert or auto-apply only on a fresh, successful
+	// detail fetch, and the other sources carry on. The check fails only
 	// when every sync failed.
 	discovered := map[string]bool{}
 	syncs, syncFailures := 0, 0
@@ -202,7 +204,7 @@ func checkCycle(ctx context.Context, s *store.Store, c monitor.Config, noNotify 
 				}
 				syncFailures++
 				lastSyncErr = fmt.Errorf("sync %s: %w", key, err)
-				log.Warn("source sync failed, skipping it this cycle", "source", w.Source, "city", city, "category", w.Category, "err", err)
+				log.Warn("source sync failed; no new references from it this cycle", "source", w.Source, "city", city, "category", w.Category, "err", err)
 			}
 		}
 	}
